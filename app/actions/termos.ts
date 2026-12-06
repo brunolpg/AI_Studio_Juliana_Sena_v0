@@ -1018,3 +1018,121 @@ export async function getTermoPdfSignedUrl(
     };
   }
 }
+
+function isStorageObjectNotFoundError(
+  error: { message?: string; statusCode?: string | number; status?: number } | null
+): boolean {
+  if (!error) return false;
+  const statusCode = String(error.statusCode ?? error.status ?? "");
+  const message = String(error.message || "").toLowerCase();
+  return (
+    statusCode === "404" ||
+    message.includes("not found") ||
+    message.includes("no such") ||
+    message.includes("does not exist")
+  );
+}
+
+/**
+ * 6. deleteTermoConsentimento
+ * Remove o PDF associado no bucket `termos-consentimento` (quando existir) e exclui o registro em `public.termos`.
+ */
+export async function deleteTermoConsentimento(
+  termoId: string
+): Promise<TermoActionResult<{ id: string }>> {
+  try {
+    if (!uuidSchema.safeParse(termoId).success) {
+      return {
+        success: false,
+        error: "Identificador do termo inválido.",
+      };
+    }
+
+    const auth = await requireProfissionalAccess();
+    if (!auth.authorized) {
+      return {
+        success: false,
+        error: auth.message,
+        message: auth.message,
+      };
+    }
+
+    const supabase = auth.supabase;
+
+    const { data: termo, error: termoError } = await supabase
+      .from("termos")
+      .select("id, paciente_id, pdf_path")
+      .eq("id", termoId)
+      .maybeSingle();
+
+    if (termoError) {
+      return {
+        success: false,
+        error: termoError.message || "Erro ao consultar o termo de consentimento.",
+      };
+    }
+
+    if (!termo) {
+      return {
+        success: false,
+        error: "Termo de consentimento não encontrado.",
+      };
+    }
+
+    const trimmedPdfPath =
+      typeof termo.pdf_path === "string" ? termo.pdf_path.trim() : "";
+
+    if (trimmedPdfPath) {
+      if (trimmedPdfPath.includes("..") || trimmedPdfPath.startsWith("/")) {
+        return {
+          success: false,
+          error: "Caminho do arquivo PDF do termo inválido.",
+        };
+      }
+
+      const { error: removeError } = await supabase.storage
+        .from(TERMOS_BUCKET)
+        .remove([trimmedPdfPath]);
+
+      if (removeError && !isStorageObjectNotFoundError(removeError)) {
+        return {
+          success: false,
+          error:
+            removeError.message ||
+            "Não foi possível remover o arquivo PDF do termo no armazenamento.",
+        };
+      }
+    }
+
+    const { error: deleteError } = await supabase
+      .from("termos")
+      .delete()
+      .eq("id", termoId);
+
+    if (deleteError) {
+      return {
+        success: false,
+        error:
+          deleteError.message ||
+          "Erro ao excluir o registro do termo de consentimento.",
+      };
+    }
+
+    revalidateTermosPaths(termo.paciente_id);
+
+    return {
+      success: true,
+      data: { id: termo.id },
+    };
+  } catch (err: unknown) {
+    const message =
+      err instanceof Error
+        ? err.message
+        : "Erro inesperado ao excluir termo de consentimento.";
+    return {
+      success: false,
+      error: message,
+    };
+  }
+}
+

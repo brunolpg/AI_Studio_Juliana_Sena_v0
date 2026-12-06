@@ -292,6 +292,8 @@ export function PatientClinicalTabs({
 
   // Termos de Consentimento
   const [termos, setTermos] = useState<TermoConsentimento[]>([]);
+  const termosRef = useRef<TermoConsentimento[]>(termos);
+  termosRef.current = termos;
   const [newTermoSignal, setNewTermoSignal] = useState(0);
 
   // Propostas de Planejamento Clínico
@@ -933,6 +935,34 @@ export function PatientClinicalTabs({
       setDeletingEvolutionId(null);
     }
   };
+
+  // Remoção otimista/imediata de termo excluído na lista local, contador e cache de sessão
+  const handleTermoDeleted = useCallback(
+    (deletedTermoId: string) => {
+      const updatedTermos = termosRef.current.filter(
+        (item) => item.id !== deletedTermoId
+      );
+      termosRef.current = updatedTermos;
+      setTermos(updatedTermos);
+      setTabCounts((prev) => ({
+        ...prev,
+        termos: updatedTermos.length,
+      }));
+      if (isValidUUID(client?.id)) {
+        const existingCache = getCachedPatientClinical(client.id, roleScope);
+        if (existingCache) {
+          updatePatientClinicalCache(client.id, roleScope, {
+            loadedTab: "termos",
+            termos: updatedTermos,
+            counts: { termos: updatedTermos.length },
+          });
+        } else {
+          invalidatePatientClinicalCache(client.id);
+        }
+      }
+    },
+    [client?.id, roleScope]
+  );
 
   // Abertura do modal de edição preenchido com a evolução selecionada
   const handleEditEvolution = (evo: ClinicalEvolution) => {
@@ -2898,6 +2928,7 @@ export function PatientClinicalTabs({
                   client={client}
                   termos={termos}
                   onRefresh={loadClinicalData}
+                  onTermoDeleted={handleTermoDeleted}
                   openNewTermoSignal={newTermoSignal}
                 />
               </div>

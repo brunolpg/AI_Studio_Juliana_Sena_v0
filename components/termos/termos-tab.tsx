@@ -11,8 +11,14 @@ import {
   CheckCircle2,
   Clock,
   Loader2,
+  Trash2,
+  AlertTriangle,
+  X,
 } from "lucide-react";
-import { getTermosModelos } from "@/app/actions/termos";
+import {
+  deleteTermoConsentimento,
+  getTermosModelos,
+} from "@/app/actions/termos";
 import {
   dedupeSessionRequest,
   getCachedTermosModelos,
@@ -33,6 +39,7 @@ interface TermosTabProps {
   client: Client;
   termos: TermoConsentimento[];
   onRefresh: () => void;
+  onTermoDeleted?: (termoId: string) => void;
   openNewTermoSignal?: number;
 }
 
@@ -50,6 +57,7 @@ export function TermosTab({
   client,
   termos,
   onRefresh,
+  onTermoDeleted,
   openNewTermoSignal,
 }: TermosTabProps) {
   const { toast } = useToast();
@@ -65,6 +73,9 @@ export function TermosTab({
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const [selectedTermoForDetails, setSelectedTermoForDetails] =
     useState<TermoConsentimento | null>(null);
+  const [termoPendingDelete, setTermoPendingDelete] =
+    useState<TermoConsentimento | null>(null);
+  const [deletingTermoId, setDeletingTermoId] = useState<string | null>(null);
   const lastNewTermoSignalRef = useRef(openNewTermoSignal ?? 0);
 
   useEffect(() => {
@@ -131,6 +142,66 @@ export function TermosTab({
       setCachedTermosModelos(sorted, procedimentos);
       return sorted;
     });
+  };
+
+  useEffect(() => {
+    if (!termoPendingDelete) return;
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape" && !deletingTermoId) {
+        setTermoPendingDelete(null);
+      }
+    };
+    document.addEventListener("keydown", handleKeyDown);
+    return () => document.removeEventListener("keydown", handleKeyDown);
+  }, [termoPendingDelete, deletingTermoId]);
+
+  const handleConfirmDeleteTermo = async () => {
+    if (!termoPendingDelete || deletingTermoId) return;
+
+    const targetTermo = termoPendingDelete;
+    setDeletingTermoId(targetTermo.id);
+
+    try {
+      const res = await deleteTermoConsentimento(targetTermo.id);
+      if (!res.success) {
+        toast({
+          type: "error",
+          title: "Erro ao excluir termo",
+          description:
+            res.error || "Não foi possível excluir o termo de consentimento.",
+        });
+        return;
+      }
+
+      if (selectedTermoForDetails?.id === targetTermo.id) {
+        setSelectedTermoForDetails(null);
+      }
+      setTermoPendingDelete(null);
+
+      if (onTermoDeleted) {
+        onTermoDeleted(targetTermo.id);
+      } else {
+        onRefresh();
+      }
+
+      toast({
+        type: "success",
+        title: "Termo excluído",
+        description:
+          "O termo de consentimento e o arquivo PDF associado foram removidos permanentemente.",
+      });
+    } catch (err: unknown) {
+      toast({
+        type: "error",
+        title: "Erro inesperado",
+        description:
+          err instanceof Error
+            ? err.message
+            : "Falha ao excluir o termo de consentimento.",
+      });
+    } finally {
+      setDeletingTermoId(null);
+    }
   };
 
   return (
@@ -243,14 +314,30 @@ export function TermosTab({
                     </div>
                   </div>
 
-                  <div className="flex items-center justify-end shrink-0">
+                  <div className="flex items-center justify-end gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => setSelectedTermoForDetails(termo)}
-                      className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-md-full text-xs font-semibold bg-primary-container text-on-primary-container hover:opacity-90 active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap"
+                      disabled={deletingTermoId === termo.id}
+                      className="inline-flex items-center justify-center gap-2 min-h-[44px] px-4 rounded-md-full text-xs font-semibold bg-primary-container text-on-primary-container hover:opacity-90 active:scale-[0.98] transition-all cursor-pointer whitespace-nowrap disabled:opacity-50"
                     >
                       <Eye className="w-4 h-4 shrink-0" />
                       <span>Visualizar</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => setTermoPendingDelete(termo)}
+                      disabled={deletingTermoId !== null}
+                      title="Excluir termo"
+                      aria-label={`Excluir termo ${termo.procedimento_nome}`}
+                      className="min-h-[44px] min-w-[44px] rounded-full border border-outline-variant bg-surface-container-low text-on-surface hover:text-error hover:border-error/40 hover:bg-error-container/30 active:scale-[0.98] transition-all cursor-pointer flex items-center justify-center disabled:opacity-50 disabled:cursor-not-allowed shrink-0"
+                    >
+                      {deletingTermoId === termo.id ? (
+                        <Loader2 className="w-4 h-4 animate-spin text-error shrink-0" />
+                      ) : (
+                        <Trash2 className="w-4 h-4 shrink-0" />
+                      )}
                     </button>
                   </div>
                 </div>
@@ -313,6 +400,105 @@ export function TermosTab({
           termo={selectedTermoForDetails}
           client={client}
         />
+      )}
+
+      {/* Modal de Confirmação de Exclusão */}
+      {termoPendingDelete && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-on-surface/50 backdrop-blur-xs"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="delete-termo-modal-title"
+          aria-describedby="delete-termo-modal-description"
+          onClick={(event) => {
+            if (event.target === event.currentTarget && !deletingTermoId) {
+              setTermoPendingDelete(null);
+            }
+          }}
+        >
+          <div className="w-full max-w-md max-h-[85dvh] overflow-y-auto rounded-md-2xl bg-surface-container-lowest border border-outline-variant shadow-2xl animate-in zoom-in-95 duration-150">
+            <div className="flex items-start justify-between gap-3 p-4 sm:p-5 border-b border-outline-variant bg-surface-container-low">
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-md-md bg-error-container text-on-error-container border border-error/30 flex items-center justify-center shrink-0">
+                  <AlertTriangle className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <h3
+                    id="delete-termo-modal-title"
+                    className="text-sm sm:text-base font-bold text-on-surface"
+                  >
+                    Excluir termo de consentimento
+                  </h3>
+                  <p className="text-xs text-on-surface-variant">
+                    Ação irreversível
+                  </p>
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => setTermoPendingDelete(null)}
+                disabled={Boolean(deletingTermoId)}
+                aria-label="Fechar confirmação de exclusão"
+                className="min-h-[44px] min-w-[44px] rounded-md-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high flex items-center justify-center transition-colors cursor-pointer disabled:opacity-50 shrink-0"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="p-4 sm:p-5 space-y-3">
+              <p
+                id="delete-termo-modal-description"
+                className="text-xs sm:text-sm text-on-surface leading-relaxed"
+              >
+                Tem certeza que deseja excluir este termo? O registro do termo e
+                o arquivo PDF associado serão removidos permanentemente e não
+                poderão ser recuperados.
+              </p>
+
+              <div className="p-3.5 rounded-md-lg bg-surface-container-low border border-outline-variant space-y-1">
+                <p className="text-xs sm:text-sm font-semibold text-on-surface truncate">
+                  {termoPendingDelete.procedimento_nome}
+                </p>
+                <p className="text-xs text-on-surface-variant">
+                  Data: {formatDateBR(termoPendingDelete.data)}
+                  {termoPendingDelete.pdf_path
+                    ? " • PDF vinculado será excluído"
+                    : ""}
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 p-4 sm:p-5 border-t border-outline-variant bg-surface-container-low">
+              <button
+                type="button"
+                onClick={() => setTermoPendingDelete(null)}
+                disabled={Boolean(deletingTermoId)}
+                className="inline-flex items-center justify-center min-h-[44px] px-5 rounded-md-full text-xs font-semibold bg-surface-container text-on-surface hover:bg-surface-container-high border border-outline-variant transition-colors cursor-pointer disabled:opacity-50"
+              >
+                Cancelar
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmDeleteTermo}
+                disabled={Boolean(deletingTermoId)}
+                className="inline-flex items-center justify-center gap-2 min-h-[44px] px-5 rounded-md-full text-xs font-semibold bg-error text-on-error hover:opacity-90 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50"
+              >
+                {deletingTermoId === termoPendingDelete.id ? (
+                  <>
+                    <Loader2 className="w-4 h-4 animate-spin shrink-0" />
+                    <span>Excluindo...</span>
+                  </>
+                ) : (
+                  <>
+                    <Trash2 className="w-4 h-4 shrink-0" />
+                    <span>Excluir</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </>
   );
