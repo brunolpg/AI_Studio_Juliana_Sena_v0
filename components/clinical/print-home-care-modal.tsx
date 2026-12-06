@@ -308,7 +308,7 @@ export function PrintHomeCareModal({
                   <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
                   <div className="text-xs text-amber-900 leading-relaxed">
                     <span className="font-bold uppercase tracking-wider block mb-0.5 text-amber-800">
-                      {ficha.atencao_critica_titulo || "ATENÇÃO CRÍTICA — CUIDADOS PÓS-PROCEDIMENTO"}
+                      {ficha.atencao_critica_titulo || "ATENÇÃO CRÍTICA — CUIDADOS"}
                     </span>
                     {ficha.atencao_critica_texto}
                   </div>

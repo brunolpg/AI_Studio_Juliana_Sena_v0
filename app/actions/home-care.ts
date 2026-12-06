@@ -5,11 +5,13 @@ import { createClient } from "@/lib/supabase/server";
 import { getSession, requireProfissionalAccess, verifyProfissionalOrOwnPaciente } from "@/lib/auth/session";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { canonicalizeJson, gerarHashSha256, assinarHash } from "@/lib/crypto-payload";
-import { homeCareFichaSchema } from "@/lib/validations/home-care";
+import { homeCareFichaSchema, homeCareModeloSchema } from "@/lib/validations/home-care";
 import type {
   HomeCareTopico,
   HomeCareFichaCompleta,
   SaveHomeCareFichaInput,
+  HomeCareModelo,
+  SaveHomeCareModeloInput,
 } from "@/types/home-care";
 
 /**
@@ -304,7 +306,7 @@ export async function saveHomeCareFicha(input: SaveHomeCareFichaInput): Promise<
     if (incluirAtencaoCritica && atencaoCriticaTexto) {
       try {
         await upsertCatalogTopic(adminDb, "ATENCAO_CRITICA", {
-          titulo: atencaoCriticaTitulo || "ATENÇÃO CRÍTICA — CUIDADOS PÓS-PROCEDIMENTO",
+          titulo: atencaoCriticaTitulo || "ATENÇÃO CRÍTICA — CUIDADOS",
           texto: atencaoCriticaTexto,
         });
       } catch (catErr: any) {
@@ -657,3 +659,208 @@ export async function getLoggedInPatientHomeCareFichas(): Promise<HomeCareFichaC
     return [];
   }
 }
+
+/**
+ * 8. Lista modelos ativos de Home Care ordenados por nome
+ */
+export async function getHomeCareModelos(): Promise<HomeCareModelo[]> {
+  try {
+    const auth = await requireProfissionalAccess();
+    if (!auth.authorized) {
+      return [];
+    }
+    const adminDb = auth.supabase;
+
+    const { data, error } = await adminDb
+      .from("home_care_modelos")
+      .select(
+        "id, nome, titulo_protocolo, incluir_atencao_critica, atencao_critica_titulo, atencao_critica_texto, incluir_recomendacoes, cuidados, cronograma, recomendacoes, profissional, ativo, created_at, updated_at"
+      )
+      .eq("ativo", true)
+      .order("nome", { ascending: true });
+
+    if (error) {
+      console.warn("Aviso ao carregar home_care_modelos:", error.message);
+      return [];
+    }
+
+    return (data || []).map((row: any) => ({
+      ...row,
+      incluir_atencao_critica: row.incluir_atencao_critica !== false,
+      incluir_recomendacoes: Boolean(row.incluir_recomendacoes),
+      cuidados: Array.isArray(row.cuidados) ? row.cuidados : [],
+      cronograma: Array.isArray(row.cronograma) ? row.cronograma : [],
+      recomendacoes: Array.isArray(row.recomendacoes) ? row.recomendacoes : [],
+    })) as HomeCareModelo[];
+  } catch (err) {
+    console.error("Erro em getHomeCareModelos:", err);
+    return [];
+  }
+}
+
+/**
+ * 9. Cria ou atualiza um modelo de Home Care
+ */
+export async function saveHomeCareModelo(
+  input: SaveHomeCareModeloInput
+): Promise<{
+  success: boolean;
+  data?: HomeCareModelo;
+  error?: string;
+}> {
+  try {
+    const auth = await requireProfissionalAccess();
+    if (!auth.authorized) {
+      return { success: false, error: auth.message };
+    }
+    const adminDb = auth.supabase;
+
+    const parsed = homeCareModeloSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error:
+          parsed.error.issues[0]?.message ||
+          "Dados inválidos para o Modelo de Home Care.",
+      };
+    }
+
+    const validData = parsed.data;
+
+    let profissionalNome = validData.profissional?.trim() || "";
+    if (
+      !profissionalNome ||
+      profissionalNome.toLowerCase().includes("bruno") ||
+      profissionalNome.includes("@") ||
+      profissionalNome === "Dra. Juliana Sena"
+    ) {
+      profissionalNome = "Juliana Sena de Souza Vieira";
+    }
+
+    const nowIso = new Date().toISOString();
+    const incluirAtencaoCritica = validData.incluir_atencao_critica !== false;
+
+    const modeloPayload = {
+      nome: validData.nome.trim(),
+      titulo_protocolo: validData.titulo_protocolo.trim(),
+      incluir_atencao_critica: incluirAtencaoCritica,
+      atencao_critica_titulo: incluirAtencaoCritica
+        ? validData.atencao_critica_titulo?.trim() || null
+        : null,
+      atencao_critica_texto: incluirAtencaoCritica
+        ? validData.atencao_critica_texto?.trim() || null
+        : null,
+      incluir_recomendacoes: Boolean(validData.incluir_recomendacoes),
+      cuidados: validData.cuidados.map((c, idx) => ({
+        topico_id: c.topico_id || null,
+        titulo: c.titulo.trim(),
+        texto: c.texto.trim(),
+        ordem: idx + 1,
+      })),
+      cronograma: (validData.cronograma || []).map((cr, idx) => ({
+        ordem: idx + 1,
+        dia_inicio: cr.dia_inicio,
+        dia_fim: cr.dia_fim,
+        fase_titulo: cr.fase_titulo?.trim() || null,
+        formula_id: cr.formula_id || null,
+        nome_formula: cr.nome_formula.trim(),
+        posologia: cr.posologia.trim(),
+        objetivo_clinico: cr.objetivo_clinico.trim(),
+      })),
+      recomendacoes: validData.incluir_recomendacoes
+        ? (validData.recomendacoes || []).map((r, idx) => ({
+            topico_id: r.topico_id || null,
+            titulo: r.titulo.trim(),
+            texto: r.texto.trim(),
+            ordem: idx + 1,
+          }))
+        : [],
+      profissional: profissionalNome,
+      updated_at: nowIso,
+    };
+
+    const query = validData.id
+      ? adminDb
+          .from("home_care_modelos")
+          .update(modeloPayload)
+          .eq("id", validData.id)
+          .select("*")
+          .single()
+      : adminDb
+          .from("home_care_modelos")
+          .insert({
+            ...modeloPayload,
+            ativo: true,
+            created_at: nowIso,
+          })
+          .select("*")
+          .single();
+
+    const { data, error } = await query;
+    if (error || !data) {
+      throw error || new Error("Não foi possível salvar o modelo de Home Care.");
+    }
+
+    try {
+      revalidatePath("/dashboard");
+    } catch {}
+
+    return {
+      success: true,
+      data: {
+        ...data,
+        cuidados: Array.isArray(data.cuidados) ? data.cuidados : [],
+        cronograma: Array.isArray(data.cronograma) ? data.cronograma : [],
+        recomendacoes: Array.isArray(data.recomendacoes) ? data.recomendacoes : [],
+      } as HomeCareModelo,
+    };
+  } catch (err: any) {
+    console.error("Erro em saveHomeCareModelo:", err);
+    return {
+      success: false,
+      error: err?.message || "Ocorreu um erro ao salvar o modelo de Home Care.",
+    };
+  }
+}
+
+/**
+ * 10. Realiza soft delete (ativo = false) em um modelo de Home Care
+ */
+export async function deleteHomeCareModelo(
+  id: string
+): Promise<{ success: boolean; error?: string }> {
+  try {
+    if (!id) {
+      return { success: false, error: "Identificador do modelo não informado." };
+    }
+
+    const auth = await requireProfissionalAccess();
+    if (!auth.authorized) {
+      return { success: false, error: auth.message };
+    }
+    const adminDb = auth.supabase;
+
+    const { error } = await adminDb
+      .from("home_care_modelos")
+      .update({
+        ativo: false,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", id);
+
+    if (error) throw error;
+
+    try {
+      revalidatePath("/dashboard");
+    } catch {}
+
+    return { success: true };
+  } catch (err: any) {
+    console.error("Erro em deleteHomeCareModelo:", err);
+    return {
+      success: false,
+      error: err?.message || "Falha ao excluir modelo de Home Care.",
+    };
+  }
+}
+

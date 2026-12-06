@@ -2007,7 +2007,7 @@ export async function generateHomeCarePdf(input: HomeCarePdfInput): Promise<File
 
   // Atenção Crítica (Card Âmbar)
   if (ficha.incluir_atencao_critica !== false && ficha.atencao_critica_texto?.trim()) {
-    const alertTitle = (ficha.atencao_critica_titulo || "ATENÇÃO CRÍTICA — CUIDADOS PÓS-PROCEDIMENTO").toUpperCase();
+    const alertTitle = (ficha.atencao_critica_titulo || "ATENÇÃO CRÍTICA — CUIDADOS").toUpperCase();
     const textLines = wrapText(ficha.atencao_critica_texto.trim(), CONTENT_W - 28, doc.regular, 8.8);
     const titleLines = wrapText(alertTitle, CONTENT_W - 28, doc.bold, 8.2);
     const alertH = 14 + titleLines.length * 11.5 + 3 + textLines.length * 13 + 10;

@@ -110,3 +110,42 @@ export interface SaveHomeCareFichaInput {
     ordem?: number;
   }>;
 }
+
+export interface HomeCareModeloTopicoItem {
+  topico_id?: string | null;
+  titulo: string;
+  texto: string;
+  ordem?: number;
+}
+
+export interface HomeCareModelo {
+  id: string;
+  nome: string;
+  titulo_protocolo: string;
+  incluir_atencao_critica: boolean;
+  atencao_critica_titulo?: string | null;
+  atencao_critica_texto?: string | null;
+  incluir_recomendacoes: boolean;
+  cuidados: HomeCareModeloTopicoItem[];
+  cronograma: HomeCareCronogramaItem[];
+  recomendacoes: HomeCareModeloTopicoItem[];
+  profissional?: string | null;
+  ativo: boolean;
+  created_at?: string;
+  updated_at?: string;
+}
+
+export interface SaveHomeCareModeloInput {
+  id?: string;
+  nome: string;
+  titulo_protocolo: string;
+  incluir_atencao_critica?: boolean;
+  atencao_critica_titulo?: string | null;
+  atencao_critica_texto?: string | null;
+  incluir_recomendacoes?: boolean;
+  cuidados: HomeCareModeloTopicoItem[];
+  cronograma?: Array<Omit<HomeCareCronogramaItem, "ordem"> & { ordem?: number }>;
+  recomendacoes?: HomeCareModeloTopicoItem[];
+  profissional?: string | null;
+}
+

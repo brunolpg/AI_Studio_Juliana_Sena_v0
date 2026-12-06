@@ -56,6 +56,30 @@ export const homeCareFichaSchema = z.object({
   recomendacoes: z.array(topicoItemSchema).optional().default([]),
 });
 
+export const homeCareModeloSchema = z.object({
+  id: z.string().uuid().optional(),
+  nome: z
+    .string()
+    .trim()
+    .min(2, "O nome do modelo deve ter pelo menos 2 caracteres"),
+  titulo_protocolo: z
+    .string()
+    .trim()
+    .min(3, "O título do protocolo deve ter pelo menos 3 caracteres"),
+  incluir_atencao_critica: z.boolean().default(true),
+  atencao_critica_titulo: z.string().trim().optional().nullable(),
+  atencao_critica_texto: z.string().trim().optional().nullable(),
+  incluir_recomendacoes: z.boolean().default(false),
+  cuidados: z
+    .array(topicoItemSchema)
+    .min(1, "É obrigatório incluir ao menos 1 item no grupo de Cuidados"),
+  cronograma: z.array(cronogramaItemSchema).default([]),
+  recomendacoes: z.array(topicoItemSchema).optional().default([]),
+  profissional: z.string().trim().optional().nullable().default("Dra. Juliana Sena"),
+});
+
 export type TopicoItemInput = z.infer<typeof topicoItemSchema>;
 export type CronogramaItemInput = z.infer<typeof cronogramaItemSchema>;
 export type HomeCareFichaInput = z.infer<typeof homeCareFichaSchema>;
+export type HomeCareModeloInput = z.infer<typeof homeCareModeloSchema>;
+

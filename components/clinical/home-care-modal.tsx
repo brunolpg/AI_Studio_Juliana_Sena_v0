@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import {
   X,
   Plus,
@@ -17,18 +17,25 @@ import {
   Loader2,
   ShieldCheck,
   ChevronDown,
+  Search,
+  Check,
 } from "lucide-react";
 import {
   getHomeCareCatalogAndFormulas,
+  getHomeCareModelos,
   getPatientAppointments,
   saveHomeCareFicha,
 } from "@/app/actions/home-care";
 import type {
   HomeCareTopico,
   HomeCareFichaCompleta,
+  HomeCareModelo,
   SaveHomeCareFichaInput,
   HomeCareStatus,
 } from "@/types/home-care";
+import { HomeCareModeloModal } from "./home-care-modelo-modal";
+
+const DEFAULT_ATENCAO_CRITICA_TITULO = "ATENÇÃO CRÍTICA — CUIDADOS";
 
 interface HomeCareModalProps {
   isOpen: boolean;
@@ -88,6 +95,14 @@ export function HomeCareModal({
   const [appointments, setAppointments] = useState<any[]>([]);
   const [loadingAppointments, setLoadingAppointments] = useState(false);
 
+  // Modelos de Home Care (Seletor pesquisável + modal preparado)
+  const modeloComboboxRef = useRef<HTMLDivElement>(null);
+  const [modelos, setModelos] = useState<HomeCareModelo[]>([]);
+  const [selectedModeloId, setSelectedModeloId] = useState<string>("");
+  const [modeloSearchQuery, setModeloSearchQuery] = useState<string>("");
+  const [isModeloComboboxOpen, setIsModeloComboboxOpen] = useState<boolean>(false);
+  const [isModeloModalOpen, setIsModeloModalOpen] = useState<boolean>(false);
+
   // Estados do formulário
   const [tituloProtocolo, setTituloProtocolo] = useState("");
   const [appointmentId, setAppointmentId] = useState<string>("");
@@ -97,7 +112,7 @@ export function HomeCareModal({
 
   // Atenção Crítica (configurável)
   const [incluirAtencaoCritica, setIncluirAtencaoCritica] = useState(true);
-  const [atencaoCriticaTitulo, setAtencaoCriticaTitulo] = useState("ATENÇÃO CRÍTICA — CUIDADOS PÓS-PROCEDIMENTO");
+  const [atencaoCriticaTitulo, setAtencaoCriticaTitulo] = useState(DEFAULT_ATENCAO_CRITICA_TITULO);
   const [atencaoCriticaTexto, setAtencaoCriticaTexto] = useState(
     "O resultado do procedimento estético depende diretamente da adesão ao cronograma domiciliar. Não remova crostas/casquinhas, evite exposição solar direta sem proteção e utilize exclusivamente os produtos recomendados pela profissional."
   );
@@ -127,6 +142,34 @@ export function HomeCareModal({
   const targetPacienteId = initialData?.paciente_id || pacienteId || "";
   const targetPacienteNome = initialData?.paciente?.nome || pacienteNome || "Paciente Selecionado";
 
+  const filteredModelos = useMemo(() => {
+    const q = modeloSearchQuery.trim().toLowerCase();
+    if (!q) return modelos;
+    return modelos.filter((m) => {
+      const nome = (m.nome || "").toLowerCase();
+      const titulo = (m.titulo_protocolo || "").toLowerCase();
+      return nome.includes(q) || titulo.includes(q);
+    });
+  }, [modelos, modeloSearchQuery]);
+
+  // Fecha combobox de modelos ao clicar fora
+  useEffect(() => {
+    function handleOutsideClick(e: MouseEvent) {
+      if (
+        modeloComboboxRef.current &&
+        !modeloComboboxRef.current.contains(e.target as Node)
+      ) {
+        setIsModeloComboboxOpen(false);
+      }
+    }
+    if (isModeloComboboxOpen) {
+      document.addEventListener("mousedown", handleOutsideClick);
+    }
+    return () => {
+      document.removeEventListener("mousedown", handleOutsideClick);
+    };
+  }, [isModeloComboboxOpen]);
+
   // Inicialização e preenchimento de dados
   useEffect(() => {
     if (!isOpen) return;
@@ -135,12 +178,17 @@ export function HomeCareModal({
     setInitLoading(true);
     setErrorMsg(null);
     setSuccessMsg(null);
+    setSelectedModeloId("");
+    setModeloSearchQuery("");
+    setIsModeloComboboxOpen(false);
+    setIsModeloModalOpen(false);
 
     async function loadData() {
       try {
-        const [catRes, aptsRes] = await Promise.all([
+        const [catRes, aptsRes, modelosRes] = await Promise.all([
           getHomeCareCatalogAndFormulas(),
           targetPacienteId ? getPatientAppointments(targetPacienteId) : Promise.resolve([]),
+          getHomeCareModelos(),
         ]);
 
         if (!mounted) return;
@@ -148,6 +196,7 @@ export function HomeCareModal({
         setTopicosCatalogo(catRes.topicos || []);
         setFormulasCatalogo(catRes.formulas || []);
         setAppointments(aptsRes || []);
+        setModelos(modelosRes || []);
 
         if (initialData) {
           setTituloProtocolo(initialData.titulo_protocolo || "");
@@ -157,7 +206,7 @@ export function HomeCareModal({
           setIncluirRecomendacoes(Boolean(initialData.incluir_recomendacoes));
           
           setIncluirAtencaoCritica(initialData.incluir_atencao_critica !== false);
-          setAtencaoCriticaTitulo(initialData.atencao_critica_titulo || "ATENÇÃO CRÍTICA — CUIDADOS PÓS-PROCEDIMENTO");
+          setAtencaoCriticaTitulo(initialData.atencao_critica_titulo || DEFAULT_ATENCAO_CRITICA_TITULO);
           setAtencaoCriticaTexto(
             initialData.atencao_critica_texto ||
             "O resultado do procedimento estético depende diretamente da adesão ao cronograma domiciliar. Não remova crostas/casquinhas, evite exposição solar direta sem proteção e utilize exclusivamente os produtos recomendados pela profissional."
@@ -214,7 +263,7 @@ export function HomeCareModal({
           }
           setStatus("Ativo");
           setIncluirAtencaoCritica(true);
-          setAtencaoCriticaTitulo("ATENÇÃO CRÍTICA — CUIDADOS PÓS-PROCEDIMENTO");
+          setAtencaoCriticaTitulo(DEFAULT_ATENCAO_CRITICA_TITULO);
           setAtencaoCriticaTexto(
             "O resultado do procedimento estético depende diretamente da adesão ao cronograma domiciliar. Não remova crostas/casquinhas, evite exposição solar direta sem proteção e utilize exclusivamente os produtos recomendados pela profissional."
           );
@@ -270,6 +319,64 @@ export function HomeCareModal({
   }, [isOpen, targetPacienteId, initialData]);
 
   if (!isOpen) return null;
+
+  // Handler de seleção de modelo de Home Care (mantém paciente, agendamento, data e status intactos)
+  const handleSelectModelo = (modelo: HomeCareModelo) => {
+    setSelectedModeloId(modelo.id);
+    setModeloSearchQuery(modelo.nome);
+    setIsModeloComboboxOpen(false);
+    setErrorMsg(null);
+
+    setTituloProtocolo(modelo.titulo_protocolo || "");
+    const incluirAtencao = modelo.incluir_atencao_critica !== false;
+    setIncluirAtencaoCritica(incluirAtencao);
+    setAtencaoCriticaTitulo(modelo.atencao_critica_titulo || DEFAULT_ATENCAO_CRITICA_TITULO);
+    setAtencaoCriticaTexto(modelo.atencao_critica_texto || "");
+    setSelectedAtencaoCatalogoId("");
+
+    const incluirRec = Boolean(modelo.incluir_recomendacoes);
+    setIncluirRecomendacoes(incluirRec);
+
+    if (Array.isArray(modelo.cuidados) && modelo.cuidados.length > 0) {
+      setCuidados(
+        modelo.cuidados.map((c) => ({
+          topico_id: c.topico_id || undefined,
+          titulo: c.titulo || "",
+          texto: c.texto || "",
+        }))
+      );
+    } else {
+      setCuidados([{ titulo: "", texto: "" }]);
+    }
+
+    if (Array.isArray(modelo.cronograma) && modelo.cronograma.length > 0) {
+      setCronograma(
+        modelo.cronograma.map((cr) => ({
+          dia_inicio: Number(cr.dia_inicio) || 1,
+          dia_fim: Number(cr.dia_fim) || 1,
+          fase_titulo: cr.fase_titulo || "",
+          formula_id: cr.formula_id || "",
+          nome_formula: cr.nome_formula || "",
+          posologia: cr.posologia || "",
+          objetivo_clinico: cr.objetivo_clinico || "",
+        }))
+      );
+    } else {
+      setCronograma([]);
+    }
+
+    if (Array.isArray(modelo.recomendacoes) && modelo.recomendacoes.length > 0) {
+      setRecomendacoes(
+        modelo.recomendacoes.map((r) => ({
+          topico_id: r.topico_id || undefined,
+          titulo: r.titulo || "",
+          texto: r.texto || "",
+        }))
+      );
+    } else {
+      setRecomendacoes([]);
+    }
+  };
 
   // Handler de seleção de agendamento (autopreenchimento da data)
   const handleSelectAppointment = (aptId: string) => {
@@ -496,7 +603,30 @@ export function HomeCareModal({
     }
   };
 
+  const handleModeloSaved = (modeloSalvo: HomeCareModelo) => {
+    setModelos((prev) => {
+      const exists = prev.some((m) => m.id === modeloSalvo.id);
+      const next = exists
+        ? prev.map((m) => (m.id === modeloSalvo.id ? modeloSalvo : m))
+        : [...prev, modeloSalvo];
+      return next.sort((a, b) =>
+        a.nome.localeCompare(b.nome, "pt-BR", { sensitivity: "base" })
+      );
+    });
+    setIsModeloModalOpen(false);
+    handleSelectModelo(modeloSalvo);
+  };
+
+  const handleModeloDeleted = (deletedId: string) => {
+    setModelos((prev) => prev.filter((m) => m.id !== deletedId));
+    if (selectedModeloId === deletedId) {
+      setSelectedModeloId("");
+      setModeloSearchQuery("");
+    }
+  };
+
   return (
+    <>
     <div className={`fixed inset-0 ${zIndex} flex items-end sm:items-center landscape:items-center justify-center p-0 sm:p-4 landscape:p-4 bg-slate-900/80 backdrop-blur-xs animate-in fade-in duration-200 font-['Plus_Jakarta_Sans',sans-serif]`}>
       <div className="relative w-full max-w-4xl bg-white dark:bg-[#0c1626] rounded-t-3xl sm:rounded-3xl landscape:rounded-3xl border border-slate-200 dark:border-slate-800 shadow-2xl flex flex-col max-h-[92dvh] sm:max-h-[85dvh] landscape:max-h-[85dvh] overflow-hidden text-slate-800 dark:text-slate-100 transition-all">
         {/* Mobile Drag Handle */}
@@ -557,16 +687,126 @@ export function HomeCareModal({
             </div>
           ) : (
             <>
+              {/* Combobox com Busca + Botão "+" para Modelo de Home Care */}
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="home-care-modelo-combobox"
+                  className="text-xs font-bold text-on-surface uppercase tracking-wider block"
+                >
+                  MODELO DE HOME CARE
+                </label>
+                <div className="flex items-stretch gap-2">
+                  <div ref={modeloComboboxRef} className="relative flex-1 min-w-0">
+                    <Search className="w-4 h-4 text-on-surface-variant absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                    <input
+                      id="home-care-modelo-combobox"
+                      type="text"
+                      value={modeloSearchQuery}
+                      onFocus={() => setIsModeloComboboxOpen(true)}
+                      onChange={(e) => {
+                        setModeloSearchQuery(e.target.value);
+                        setIsModeloComboboxOpen(true);
+                        if (!e.target.value.trim()) {
+                          setSelectedModeloId("");
+                        }
+                      }}
+                      placeholder="Buscar ou selecionar modelo de home care..."
+                      autoComplete="off"
+                      className="w-full min-h-[44px] pl-10 pr-10 py-2 text-xs sm:text-sm rounded-md-md border border-outline-variant bg-surface-container-lowest text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setIsModeloComboboxOpen((prev) => !prev)}
+                      className="absolute right-0 top-0 bottom-0 min-w-[44px] flex items-center justify-center text-on-surface-variant hover:text-on-surface cursor-pointer"
+                      aria-label="Abrir lista de modelos de home care"
+                    >
+                      <ChevronDown
+                        className={`w-4 h-4 transition-transform ${
+                          isModeloComboboxOpen ? "rotate-180" : ""
+                        }`}
+                      />
+                    </button>
+
+                    {isModeloComboboxOpen && (
+                      <div className="absolute z-30 left-0 right-0 top-full mt-1.5 max-h-60 overflow-y-auto rounded-md-lg bg-surface-container-lowest border border-outline-variant shadow-xl divide-y divide-outline-variant/60">
+                        {filteredModelos.length === 0 ? (
+                          <div className="p-4 text-center space-y-2">
+                            <p className="text-xs text-on-surface-variant">
+                              {modeloSearchQuery.trim()
+                                ? `Nenhum modelo encontrado para "${modeloSearchQuery}".`
+                                : "Nenhum modelo de home care cadastrado."}
+                            </p>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setIsModeloComboboxOpen(false);
+                                setSelectedModeloId("");
+                                setIsModeloModalOpen(true);
+                              }}
+                              className="inline-flex items-center gap-1.5 min-h-[44px] px-4 rounded-md-full text-xs font-semibold bg-primary-container text-on-primary-container cursor-pointer"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>Criar novo modelo</span>
+                            </button>
+                          </div>
+                        ) : (
+                          filteredModelos.map((modelo) => {
+                            const isSelected = modelo.id === selectedModeloId;
+                            return (
+                              <button
+                                key={modelo.id}
+                                type="button"
+                                onClick={() => handleSelectModelo(modelo)}
+                                className={`w-full min-h-[44px] px-3.5 py-2.5 text-left flex items-center justify-between gap-2 transition-colors cursor-pointer ${
+                                  isSelected
+                                    ? "bg-primary-container/50 text-on-primary-container"
+                                    : "hover:bg-surface-container text-on-surface"
+                                }`}
+                              >
+                                <div className="min-w-0">
+                                  <span className="text-xs sm:text-sm font-semibold block truncate">
+                                    {modelo.nome}
+                                  </span>
+                                  {modelo.titulo_protocolo && (
+                                    <span className="text-[11px] text-on-surface-variant block truncate">
+                                      {modelo.titulo_protocolo}
+                                    </span>
+                                  )}
+                                </div>
+                                {isSelected && (
+                                  <Check className="w-4 h-4 text-primary shrink-0" />
+                                )}
+                              </button>
+                            );
+                          })
+                        )}
+                      </div>
+                    )}
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => setIsModeloModalOpen(true)}
+                    disabled={loading}
+                    className="min-h-[44px] min-w-[44px] px-3 flex items-center justify-center rounded-md-md bg-primary-container text-on-primary-container hover:opacity-90 border border-primary/30 transition-all cursor-pointer shrink-0 disabled:opacity-50"
+                    title="Criar novo modelo de home care"
+                    aria-label="Criar novo modelo de home care"
+                  >
+                    <Plus className="w-5 h-5" />
+                  </button>
+                </div>
+              </div>
+
               {/* Metadados Básicos da Ficha */}
-              <div className="p-4 sm:p-5 rounded-2xl bg-slate-50/70 dark:bg-slate-900/40 border border-slate-200/80 dark:border-slate-800 space-y-4">
-                <span className="text-[11px] font-bold text-teal-700 dark:text-teal-400 uppercase tracking-wider block">
+              <div className="p-4 sm:p-5 rounded-md-2xl bg-surface-container-low border border-outline-variant space-y-4">
+                <span className="text-[11px] font-bold text-primary uppercase tracking-wider block">
                   Identificação do Protocolo
                 </span>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3.5">
+                <div className="grid grid-cols-1 md:grid-cols-12 gap-4">
                   {/* 1. Título do Protocolo * */}
-                  <div className="sm:col-span-2 lg:col-span-1">
-                    <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
+                  <div className="md:col-span-6 min-w-0">
+                    <label className="block text-xs font-bold text-on-surface mb-1">
                       Título do Protocolo *
                     </label>
                     <input
@@ -575,20 +815,20 @@ export function HomeCareModal({
                       onChange={(e) => setTituloProtocolo(e.target.value)}
                       placeholder="Ex: Protocolo Regenerativo Pós-Laser de CO2"
                       required
-                      className="w-full px-3.5 py-2.5 rounded-xl border transition-all text-xs font-['Plus_Jakarta_Sans',sans-serif] bg-white border-slate-200 text-slate-800 placeholder:text-slate-400 focus:border-teal-500 focus:ring-1 focus:ring-teal-500 dark:bg-slate-900 dark:border-slate-800 dark:text-slate-100"
+                      className="w-full min-h-[44px] px-3.5 py-2.5 rounded-md-md border transition-all text-xs bg-surface-container-lowest border-outline-variant text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
                     />
                   </div>
 
                   {/* 2. Vínculo com Agendamento */}
-                  <div>
-                    <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
+                  <div className="md:col-span-4 min-w-0">
+                    <label className="block text-xs font-bold text-on-surface mb-1">
                       Vínculo com Agendamento
                     </label>
                     <select
                       value={appointmentId}
                       onChange={(e) => handleSelectAppointment(e.target.value)}
                       disabled={loadingAppointments}
-                      className="w-full px-3 py-2.5 rounded-xl border transition-all text-xs font-['Plus_Jakarta_Sans',sans-serif] bg-white border-slate-200 text-slate-800 focus:border-teal-500 focus:ring-1 focus:ring-teal-500 dark:bg-slate-900 dark:border-slate-800 dark:text-slate-100 disabled:opacity-60 disabled:cursor-not-allowed"
+                      className="w-full min-h-[44px] px-3 py-2.5 rounded-md-md border transition-all text-xs bg-surface-container-lowest border-outline-variant text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary disabled:opacity-60 disabled:cursor-not-allowed"
                     >
                       <option value="">
                         {loadingAppointments
@@ -606,8 +846,8 @@ export function HomeCareModal({
                   </div>
 
                   {/* 3. Data da Ficha * */}
-                  <div>
-                    <label className="block text-xs font-bold text-slate-800 dark:text-slate-200 mb-1">
+                  <div className="md:col-span-2 min-w-0">
+                    <label className="block text-xs font-bold text-on-surface mb-1 whitespace-nowrap">
                       Data da Ficha *
                     </label>
                     <input
@@ -615,7 +855,7 @@ export function HomeCareModal({
                       value={dataHomeCare}
                       onChange={(e) => setDataHomeCare(e.target.value)}
                       required
-                      className="w-full px-3.5 py-2.5 rounded-xl border transition-all text-xs font-['Plus_Jakarta_Sans',sans-serif] bg-white border-slate-200 text-slate-800 focus:border-teal-500 focus:ring-1 focus:ring-teal-500 dark:bg-slate-900 dark:border-slate-800 dark:text-slate-100"
+                      className="w-full min-h-[44px] px-2 py-2.5 rounded-md-md border transition-all text-xs bg-surface-container-lowest border-outline-variant text-on-surface focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary"
                     />
                   </div>
                 </div>
@@ -660,7 +900,7 @@ export function HomeCareModal({
                         Atenção Crítica (Opcional)
                       </span>
                       <span className="text-[11px] text-amber-800/80 dark:text-amber-400/80">
-                        Destacar aviso de risco e cuidados pós-procedimento imediatos no topo do relatório
+                        Destacar aviso de risco e cuidados imediatos no topo do relatório
                       </span>
                     </div>
                   </div>
@@ -682,7 +922,7 @@ export function HomeCareModal({
                       </div>
                       <div>
                         <span className="text-xs font-bold text-amber-950 dark:text-amber-200 uppercase tracking-wider block">
-                          Atenção Crítica — Cuidados Pós-Procedimento
+                          ATENÇÃO CRÍTICA — CUIDADOS
                         </span>
                         <span className="text-[10px] text-amber-700 dark:text-amber-400">
                           Banner destacado em amarelo na primeira seção do relatório impresso
@@ -738,7 +978,7 @@ export function HomeCareModal({
                         type="text"
                         value={atencaoCriticaTitulo}
                         onChange={(e) => setAtencaoCriticaTitulo(e.target.value)}
-                        placeholder="Ex: ATENÇÃO CRÍTICA — CUIDADOS PÓS-PROCEDIMENTO"
+                        placeholder="Ex: ATENÇÃO CRÍTICA — CUIDADOS"
                         required={incluirAtencaoCritica}
                         className="w-full px-3.5 py-2 rounded-xl border text-xs font-bold bg-white dark:bg-slate-900 border-amber-300 dark:border-amber-800 text-amber-950 dark:text-amber-100 placeholder:text-amber-700/50 focus:border-amber-500 focus:ring-1 focus:ring-amber-500"
                       />
@@ -1208,5 +1448,17 @@ export function HomeCareModal({
         </form>
       </div>
     </div>
+
+    <HomeCareModeloModal
+      isOpen={isModeloModalOpen}
+      onClose={() => setIsModeloModalOpen(false)}
+      modelos={modelos}
+      initialModeloId={selectedModeloId || null}
+      topicosCatalogo={topicosCatalogo}
+      formulas={formulasCatalogo}
+      onSaved={handleModeloSaved}
+      onDeleted={handleModeloDeleted}
+    />
+    </>
   );
 }
