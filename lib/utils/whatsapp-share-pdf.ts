@@ -11,6 +11,12 @@ import {
   formatPrescriptionDosage,
   formatPrescriptionTotal,
 } from "@/lib/prescricoes/format";
+import {
+  calculateApplicationTotalUnits,
+  formatApplicationDateValue,
+  getFilledApplicationMuscles,
+  hasAnyApplicationData,
+} from "@/lib/clinical/application-mapping";
 
 /**
  * Sanitiza o nome do arquivo PDF seguindo o padrão exigido:
@@ -1548,6 +1554,329 @@ export async function generateEvolutionPdf(input: EvolutionPdfInput): Promise<Fi
     badgeBorder: PALETTE.emerald200,
     badgeText: PALETTE.emerald900,
   });
+
+  // Seção Aplicação (Toxina Botulínica Facial / Profhilo Facial)
+  if (hasAnyApplicationData(evolution.dados_aplicacao) && evolution.dados_aplicacao) {
+    const app = evolution.dados_aplicacao;
+    const filledMuscles = getFilledApplicationMuscles(app);
+    const totalUnits = app.total_unidades ?? calculateApplicationTotalUnits(app.musculos);
+    const formattedTotal = Number.isInteger(totalUnits)
+      ? String(totalUnits)
+      : totalUnits.toLocaleString("pt-BR", {
+          minimumFractionDigits: 0,
+          maximumFractionDigits: 2,
+        });
+
+    let faceMapImg: PDFImage | null = null;
+    try {
+      const faceMapBytes = await fetchPublicAsset("images/rosto-aplicacao.png");
+      if (faceMapBytes && faceMapBytes.length > 0) {
+        try {
+          faceMapImg = await doc.pdf.embedPng(faceMapBytes);
+        } catch {
+          try {
+            faceMapImg = await doc.pdf.embedJpg(faceMapBytes);
+          } catch {
+            faceMapImg = null;
+          }
+        }
+      }
+    } catch {
+      faceMapImg = null;
+    }
+
+    const colGap = 12;
+    const innerPad = 12;
+    const innerW = CONTENT_W - innerPad * 2;
+    const leftW = (innerW - colGap) * 0.48;
+    const rightW = innerW - colGap - leftW;
+
+    const imgBoxH = faceMapImg ? 132 : 0;
+
+    const productMetaItems: Array<{ label: string; value: string; fullWidth?: boolean }> = [
+      { label: "PRODUTO", value: app.produto?.trim() || "—", fullWidth: true },
+      { label: "Nº LOTE", value: app.lote?.trim() || "—" },
+    ];
+    if (app.reconstituicao_ml?.trim()) {
+      productMetaItems.push({
+        label: "RECONSTITUIÇÃO (ML)",
+        value: `${app.reconstituicao_ml.trim()} ml`,
+      });
+    }
+    productMetaItems.push(
+      { label: "DATA", value: formatApplicationDateValue(app.data) },
+      { label: "VENC.", value: formatApplicationDateValue(app.vencimento) }
+    );
+
+    // Calcula altura do card de produto à esquerda
+    const metaPad = 8;
+    const halfMetaW = (leftW - metaPad * 2 - 8) / 2;
+    const metaRows: Array<Array<{ label: string; lines: string[]; w: number; xOffset: number }>> = [];
+    let pendingPair: Array<{ label: string; lines: string[]; w: number; xOffset: number }> = [];
+    for (const item of productMetaItems) {
+      if (item.fullWidth) {
+        if (pendingPair.length > 0) {
+          metaRows.push(pendingPair);
+          pendingPair = [];
+        }
+        metaRows.push([
+          {
+            label: item.label,
+            lines: wrapText(item.value, leftW - metaPad * 2, doc.bold, 8.2),
+            w: leftW - metaPad * 2,
+            xOffset: 0,
+          },
+        ]);
+      } else {
+        const idxInPair = pendingPair.length;
+        pendingPair.push({
+          label: item.label,
+          lines: wrapText(item.value, halfMetaW, doc.bold, 8),
+          w: halfMetaW,
+          xOffset: idxInPair === 0 ? 0 : halfMetaW + 8,
+        });
+        if (pendingPair.length === 2) {
+          metaRows.push(pendingPair);
+          pendingPair = [];
+        }
+      }
+    }
+    if (pendingPair.length > 0) metaRows.push(pendingPair);
+
+    const metaRowHeights = metaRows.map((row) => {
+      const maxLines = Math.max(...row.map((c) => c.lines.length), 1);
+      return 10 + maxLines * 10.5 + 6;
+    });
+    const productBoxH = metaPad * 2 + metaRowHeights.reduce((a, b) => a + b, 0);
+    const leftTotalH = (imgBoxH > 0 ? imgBoxH + 8 : 0) + productBoxH;
+
+    // Calcula altura da tabela de músculos à direita
+    const rowH = 16;
+    const tableHeaderH = 19;
+    const tableFooterH = 20;
+    const displayRows = filledMuscles.length > 0 ? filledMuscles : [];
+    const tableBodyH = displayRows.length > 0 ? displayRows.length * rowH : 22;
+    const rightTotalH = tableHeaderH + tableBodyH + tableFooterH;
+
+    const headerH = 26;
+    const contentH = Math.max(leftTotalH, rightTotalH);
+    const cardH = headerH + 10 + contentH + 12;
+
+    doc.ensureGroup(cardH + 10);
+    const top = doc.y;
+
+    doc.drawRect({
+      x: MARGIN,
+      y: top - cardH,
+      w: CONTENT_W,
+      h: cardH,
+      r: 8,
+      color: PALETTE.white,
+      borderColor: PALETTE.slate200,
+    });
+
+    const badgeText = "APLICAÇÃO";
+    const badgeW = doc.bold.widthOfTextAtSize(sanitizeText(doc.bold, badgeText), 7.5) + 14;
+    doc.drawRect({
+      x: MARGIN + innerPad,
+      y: top - 20,
+      w: badgeW,
+      h: 14,
+      r: 4,
+      color: PALETTE.teal100,
+      borderColor: PALETTE.teal200,
+      borderWidth: 0.6,
+    });
+    doc.text(badgeText, MARGIN + innerPad, top - 15.5, {
+      font: doc.bold,
+      size: 7.5,
+      color: PALETTE.teal900,
+      align: "center",
+      width: badgeW,
+    });
+    doc.text("Mapa anatômico facial, produto e unidades aplicadas", MARGIN + innerPad + badgeW + 8, top - 15.5, {
+      font: doc.regular,
+      size: 8,
+      color: PALETTE.slate500,
+    });
+    doc.text(`Total: ${formattedTotal} U`, MARGIN + innerPad, top - 15.5, {
+      font: doc.bold,
+      size: 8,
+      color: PALETTE.teal900,
+      align: "right",
+      width: innerW,
+    });
+
+    doc.page.drawLine({
+      start: { x: MARGIN + innerPad, y: top - headerH },
+      end: { x: PAGE_W - MARGIN - innerPad, y: top - headerH },
+      thickness: 0.5,
+      color: PALETTE.slate100,
+    });
+
+    const bodyTop = top - headerH - 8;
+    const leftX = MARGIN + innerPad;
+    const rightX = leftX + leftW + colGap;
+
+    // Coluna Esquerda: Imagem + Dados do Produto
+    let leftCursorY = bodyTop;
+    if (faceMapImg && imgBoxH > 0) {
+      doc.drawRect({
+        x: leftX,
+        y: leftCursorY - imgBoxH,
+        w: leftW,
+        h: imgBoxH,
+        r: 6,
+        color: PALETTE.slate50,
+        borderColor: PALETTE.slate200,
+        borderWidth: 0.6,
+      });
+      const maxImgW = leftW - 14;
+      const maxImgH = imgBoxH - 12;
+      const imgScale = Math.min(maxImgW / faceMapImg.width, maxImgH / faceMapImg.height);
+      const drawW = faceMapImg.width * imgScale;
+      const drawH = faceMapImg.height * imgScale;
+      doc.page.drawImage(faceMapImg, {
+        x: leftX + (leftW - drawW) / 2,
+        y: leftCursorY - imgBoxH + (imgBoxH - drawH) / 2,
+        width: drawW,
+        height: drawH,
+      });
+      leftCursorY -= imgBoxH + 8;
+    }
+
+    doc.drawRect({
+      x: leftX,
+      y: leftCursorY - productBoxH,
+      w: leftW,
+      h: productBoxH,
+      r: 6,
+      color: PALETTE.slate50,
+      borderColor: PALETTE.slate200,
+      borderWidth: 0.6,
+    });
+
+    let metaY = leftCursorY - metaPad;
+    metaRows.forEach((row, rIdx) => {
+      row.forEach((cell) => {
+        doc.text(cell.label, leftX + metaPad + cell.xOffset, metaY - 7, {
+          font: doc.bold,
+          size: 6.5,
+          color: PALETTE.slate400,
+        });
+        doc.lines(cell.lines, leftX + metaPad + cell.xOffset, metaY - 10, {
+          font: doc.bold,
+          size: 8,
+          color: PALETTE.slate800,
+          leading: 10.5,
+        });
+      });
+      metaY -= metaRowHeights[rIdx];
+    });
+
+    // Coluna Direita: Tabela de Músculos e Unidades
+    doc.drawTopRect({
+      x: rightX,
+      y: bodyTop - tableHeaderH,
+      w: rightW,
+      h: tableHeaderH,
+      r: 6,
+      color: PALETTE.slate100,
+    });
+    doc.text("Músculo", rightX + 8, bodyTop - 12.5, {
+      font: doc.bold,
+      size: 7.8,
+      color: PALETTE.slate700,
+    });
+    doc.text("Unidades", rightX, bodyTop - 12.5, {
+      font: doc.bold,
+      size: 7.8,
+      color: PALETTE.slate700,
+      align: "right",
+      width: rightW - 8,
+    });
+
+    let rowTop = bodyTop - tableHeaderH;
+    if (displayRows.length > 0) {
+      displayRows.forEach((item, idx) => {
+        doc.page.drawLine({
+          start: { x: rightX, y: rowTop },
+          end: { x: rightX + rightW, y: rowTop },
+          thickness: idx === 0 ? 0.7 : 0.4,
+          color: idx === 0 ? PALETTE.slate200 : PALETTE.slate100,
+        });
+        doc.text(item.muscle, rightX + 8, rowTop - 11, {
+          font: doc.regular,
+          size: 7.8,
+          color: PALETTE.slate800,
+        });
+        doc.text(String(item.units), rightX, rowTop - 11, {
+          font: doc.bold,
+          size: 7.8,
+          color: PALETTE.slate900,
+          align: "right",
+          width: rightW - 8,
+        });
+        rowTop -= rowH;
+      });
+    } else {
+      doc.page.drawLine({
+        start: { x: rightX, y: rowTop },
+        end: { x: rightX + rightW, y: rowTop },
+        thickness: 0.7,
+        color: PALETTE.slate200,
+      });
+      doc.text("Nenhuma unidade registrada por músculo.", rightX, rowTop - 14, {
+        font: doc.italic,
+        size: 7.6,
+        color: PALETTE.slate400,
+        align: "center",
+        width: rightW,
+      });
+      rowTop -= 22;
+    }
+
+    // Rodapé da tabela: Total de unidades
+    doc.drawRect({
+      x: rightX,
+      y: rowTop - tableFooterH,
+      w: rightW,
+      h: tableFooterH,
+      r: 0,
+      color: PALETTE.teal50,
+    });
+    doc.page.drawLine({
+      start: { x: rightX, y: rowTop },
+      end: { x: rightX + rightW, y: rowTop },
+      thickness: 0.8,
+      color: PALETTE.teal200,
+    });
+    doc.text("TOTAL DE UNIDADES", rightX + 8, rowTop - 13, {
+      font: doc.bold,
+      size: 7.5,
+      color: PALETTE.teal950,
+    });
+    doc.text(formattedTotal, rightX, rowTop - 13, {
+      font: doc.bold,
+      size: 8.5,
+      color: PALETTE.teal950,
+      align: "right",
+      width: rightW - 8,
+    });
+
+    // Borda externa da tabela
+    doc.drawRect({
+      x: rightX,
+      y: bodyTop - rightTotalH,
+      w: rightW,
+      h: rightTotalH,
+      r: 6,
+      borderColor: PALETTE.slate200,
+      borderWidth: 0.7,
+    });
+
+    doc.y = top - cardH - 10;
+  }
 
   // Vínculos Terapêuticos Associados
   const hasRx = linkedPrescriptions.length > 0 || (evolution.prescricoes_detalhes?.length ?? 0) > 0;

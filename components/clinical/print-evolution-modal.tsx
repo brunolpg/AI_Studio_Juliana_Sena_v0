@@ -23,6 +23,12 @@ import {
 } from "lucide-react";
 import type { ClinicalEvolution, PrescriptionItem } from "@/types/clinical-record";
 import {
+  calculateApplicationTotalUnits,
+  formatApplicationDateValue,
+  getFilledApplicationMuscles,
+  hasAnyApplicationData,
+} from "@/lib/clinical/application-mapping";
+import {
   buildExamViewerHref,
   extractFileNameFromUrl,
   isInvalidStorageUrl,
@@ -587,6 +593,145 @@ export function PrintEvolutionModal({
                     {evolution.plano || "Manutenção do plano terapêutico com reavaliação na próxima sessão programada."}
                   </p>
                 </div>
+
+                {/* Aplicação — Mapeamento Facial (Toxina Botulínica / Profhilo) */}
+                {hasAnyApplicationData(evolution.dados_aplicacao) && evolution.dados_aplicacao && (() => {
+                  const app = evolution.dados_aplicacao;
+                  const filledMuscles = getFilledApplicationMuscles(app);
+                  const totalUnits =
+                    app.total_unidades ?? calculateApplicationTotalUnits(app.musculos);
+                  const formattedTotal = Number.isInteger(totalUnits)
+                    ? String(totalUnits)
+                    : totalUnits.toLocaleString("pt-BR", {
+                        minimumFractionDigits: 0,
+                        maximumFractionDigits: 2,
+                      });
+
+                  return (
+                    <div className="border border-slate-200 rounded-xl p-3.5 bg-white print-avoid-break break-inside-avoid space-y-3">
+                      <div className="flex items-center justify-between gap-2 pb-1.5 border-b border-slate-100">
+                        <div className="flex items-center gap-2">
+                          <span className="px-2 py-0.5 text-[10px] font-black tracking-wider uppercase rounded bg-teal-100 text-teal-900 border border-teal-200">
+                            Aplicação
+                          </span>
+                          <span className="text-[11px] text-slate-500 font-medium">
+                            Mapa anatômico facial, produto e unidades aplicadas
+                          </span>
+                        </div>
+                        <span className="text-[10px] font-bold text-teal-900 bg-teal-50 border border-teal-200 px-2 py-0.5 rounded">
+                          Total: {formattedTotal} U
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 items-start">
+                        {/* Coluna Esquerda: Mapa Anatômico + Dados do Produto */}
+                        <div className="space-y-2.5">
+                          <div className="p-2 rounded-lg bg-slate-50 border border-slate-200/80 flex items-center justify-center">
+                            <img
+                              src="/images/rosto-aplicacao.png"
+                              alt="Mapa Anatômico Facial"
+                              className="w-full max-w-[200px] mx-auto object-contain rounded"
+                            />
+                          </div>
+
+                          <div className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80 grid grid-cols-2 gap-2 text-[11px]">
+                            <div className="col-span-2">
+                              <span className="text-[9px] font-bold text-slate-400 uppercase block">
+                                Produto
+                              </span>
+                              <span className="font-bold text-slate-900">
+                                {app.produto?.trim() || "—"}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-[9px] font-bold text-slate-400 uppercase block">
+                                Nº lote
+                              </span>
+                              <span className="font-semibold text-slate-800">
+                                {app.lote?.trim() || "—"}
+                              </span>
+                            </div>
+                            {Boolean(app.reconstituicao_ml?.trim()) && (
+                              <div>
+                                <span className="text-[9px] font-bold text-slate-400 uppercase block">
+                                  Reconstituição (ml)
+                                </span>
+                                <span className="font-semibold text-slate-800">
+                                  {app.reconstituicao_ml} ml
+                                </span>
+                              </div>
+                            )}
+                            <div>
+                              <span className="text-[9px] font-bold text-slate-400 uppercase block">
+                                Data
+                              </span>
+                              <span className="font-semibold text-slate-800">
+                                {formatApplicationDateValue(app.data)}
+                              </span>
+                            </div>
+                            <div>
+                              <span className="text-[9px] font-bold text-slate-400 uppercase block">
+                                Venc.
+                              </span>
+                              <span className="font-semibold text-slate-800">
+                                {formatApplicationDateValue(app.vencimento)}
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Coluna Direita: Tabela de Músculos e Unidades */}
+                        <div className="rounded-lg border border-slate-200 overflow-hidden">
+                          <table className="w-full border-collapse text-[11px]">
+                            <thead>
+                              <tr className="bg-slate-100 border-b border-slate-200">
+                                <th className="text-left font-bold text-slate-700 py-1.5 px-2.5">
+                                  Músculo
+                                </th>
+                                <th className="text-right font-bold text-slate-700 py-1.5 px-2.5">
+                                  Unidades
+                                </th>
+                              </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                              {filledMuscles.length > 0 ? (
+                                filledMuscles.map((row) => (
+                                  <tr key={row.muscle}>
+                                    <td className="py-1 px-2.5 text-slate-800 font-medium">
+                                      {row.muscle}
+                                    </td>
+                                    <td className="py-1 px-2.5 text-right font-bold text-slate-900 tabular-nums">
+                                      {row.units}
+                                    </td>
+                                  </tr>
+                                ))
+                              ) : (
+                                <tr>
+                                  <td
+                                    colSpan={2}
+                                    className="py-2.5 px-2.5 text-center text-slate-400 italic"
+                                  >
+                                    Nenhuma unidade registrada por músculo.
+                                  </td>
+                                </tr>
+                              )}
+                            </tbody>
+                            <tfoot>
+                              <tr className="bg-teal-50 border-t border-teal-200">
+                                <td className="py-1.5 px-2.5 font-bold text-teal-950 uppercase text-[10px]">
+                                  Total de unidades
+                                </td>
+                                <td className="py-1.5 px-2.5 text-right font-extrabold text-teal-950 tabular-nums">
+                                  {formattedTotal}
+                                </td>
+                              </tr>
+                            </tfoot>
+                          </table>
+                        </div>
+                      </div>
+                    </div>
+                  );
+                })()}
 
               </div>
 

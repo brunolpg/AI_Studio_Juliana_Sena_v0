@@ -44,6 +44,7 @@ import {
   FlaskConical,
   Lock,
   FileSignature,
+  Syringe,
 } from "lucide-react";
 import { useAuth } from "@/components/auth/auth-context";
 import { togglePrescriptionStatusAction } from "@/actions/clinical-actions";
@@ -96,6 +97,12 @@ import type {
   ClinicalEvolution,
   PrescriptionItem,
 } from "@/types/clinical-record";
+import {
+  calculateApplicationTotalUnits,
+  formatApplicationDateValue,
+  getFilledApplicationMuscles,
+  hasAnyApplicationData,
+} from "@/lib/clinical/application-mapping";
 
 interface PatientClinicalTabsProps {
   client: Client;
@@ -1477,6 +1484,145 @@ export function PatientClinicalTabs({
                                 {evo.plano}
                               </p>
                             </div>
+
+                            {/* Aplicação (Toxina Botulínica Facial / Profhilo Facial) */}
+                            {hasAnyApplicationData(evo.dados_aplicacao) && evo.dados_aplicacao && (() => {
+                              const app = evo.dados_aplicacao;
+                              const filledMuscles = getFilledApplicationMuscles(app);
+                              const totalUnits =
+                                app.total_unidades ?? calculateApplicationTotalUnits(app.musculos);
+                              const formattedTotal = Number.isInteger(totalUnits)
+                                ? String(totalUnits)
+                                : totalUnits.toLocaleString("pt-BR", {
+                                    minimumFractionDigits: 0,
+                                    maximumFractionDigits: 2,
+                                  });
+
+                              return (
+                                <div className="pt-2.5 border-t border-outline-variant/60 space-y-2.5">
+                                  <div className="flex items-center justify-between gap-2 flex-wrap">
+                                    <div className="flex items-center gap-1.5">
+                                      <Syringe className="w-3.5 h-3.5 text-primary shrink-0" />
+                                      <span className="font-bold text-on-surface uppercase tracking-wide text-[10px]">
+                                        Aplicação — Mapeamento Facial
+                                      </span>
+                                    </div>
+                                    <span className="text-[10px] px-2 py-0.5 rounded-full font-bold bg-primary-container text-on-primary-container border border-outline-variant">
+                                      Total de unidades: {formattedTotal}
+                                    </span>
+                                  </div>
+
+                                  <div className="p-3.5 rounded-md-lg bg-surface-container border border-outline-variant grid grid-cols-1 lg:grid-cols-2 gap-3.5 items-start">
+                                    {/* Esquerda: Mapa + Dados do Produto */}
+                                    <div className="space-y-3">
+                                      <div className="p-2.5 rounded-md-md bg-surface-container-lowest border border-outline-variant flex items-center justify-center">
+                                        <img
+                                          src="/images/rosto-aplicacao.png"
+                                          alt="Mapa Anatômico Facial"
+                                          className="w-full max-w-[220px] mx-auto object-contain rounded-md-sm"
+                                        />
+                                      </div>
+
+                                      <div className="p-3 rounded-md-md bg-surface-container-lowest border border-outline-variant grid grid-cols-2 gap-2 text-[11px]">
+                                        <div className="col-span-2">
+                                          <span className="text-[10px] font-semibold text-on-surface-variant block">
+                                            Produto
+                                          </span>
+                                          <span className="font-bold text-on-surface">
+                                            {app.produto?.trim() || "—"}
+                                          </span>
+                                        </div>
+                                        <div>
+                                          <span className="text-[10px] font-semibold text-on-surface-variant block">
+                                            Nº lote
+                                          </span>
+                                          <span className="font-semibold text-on-surface">
+                                            {app.lote?.trim() || "—"}
+                                          </span>
+                                        </div>
+                                        {Boolean(app.reconstituicao_ml?.trim()) && (
+                                          <div>
+                                            <span className="text-[10px] font-semibold text-on-surface-variant block">
+                                              Reconstituição (ml)
+                                            </span>
+                                            <span className="font-semibold text-on-surface">
+                                              {app.reconstituicao_ml} ml
+                                            </span>
+                                          </div>
+                                        )}
+                                        <div>
+                                          <span className="text-[10px] font-semibold text-on-surface-variant block">
+                                            Data
+                                          </span>
+                                          <span className="font-semibold text-on-surface">
+                                            {formatApplicationDateValue(app.data)}
+                                          </span>
+                                        </div>
+                                        <div>
+                                          <span className="text-[10px] font-semibold text-on-surface-variant block">
+                                            Venc.
+                                          </span>
+                                          <span className="font-semibold text-on-surface">
+                                            {formatApplicationDateValue(app.vencimento)}
+                                          </span>
+                                        </div>
+                                      </div>
+                                    </div>
+
+                                    {/* Direita: Tabela de Músculos Aplicados */}
+                                    <div className="rounded-md-md bg-surface-container-lowest border border-outline-variant overflow-hidden">
+                                      <div className="overflow-x-auto scrollbar-none">
+                                        <table className="w-full border-collapse text-[11px]">
+                                          <thead>
+                                            <tr className="bg-surface-container-high border-b border-outline-variant">
+                                              <th className="text-left font-bold text-on-surface py-2 px-2.5">
+                                                Músculo
+                                              </th>
+                                              <th className="text-right font-bold text-on-surface py-2 px-2.5">
+                                                Unidades
+                                              </th>
+                                            </tr>
+                                          </thead>
+                                          <tbody className="divide-y divide-outline-variant">
+                                            {filledMuscles.length > 0 ? (
+                                              filledMuscles.map((row) => (
+                                                <tr key={row.muscle}>
+                                                  <td className="py-1.5 px-2.5 text-on-surface font-medium">
+                                                    {row.muscle}
+                                                  </td>
+                                                  <td className="py-1.5 px-2.5 text-right font-bold text-on-surface tabular-nums">
+                                                    {row.units}
+                                                  </td>
+                                                </tr>
+                                              ))
+                                            ) : (
+                                              <tr>
+                                                <td
+                                                  colSpan={2}
+                                                  className="py-3 px-2.5 text-center text-on-surface-variant italic"
+                                                >
+                                                  Nenhuma unidade registrada por músculo.
+                                                </td>
+                                              </tr>
+                                            )}
+                                          </tbody>
+                                          <tfoot>
+                                            <tr className="bg-primary-container border-t border-outline">
+                                              <td className="py-2 px-2.5 font-bold text-on-primary-container uppercase text-[10px]">
+                                                Total de unidades
+                                              </td>
+                                              <td className="py-2 px-2.5 text-right font-extrabold text-on-primary-container tabular-nums">
+                                                {formattedTotal}
+                                              </td>
+                                            </tr>
+                                          </tfoot>
+                                        </table>
+                                      </div>
+                                    </div>
+                                  </div>
+                                </div>
+                              );
+                            })()}
 
                             {/* 5. Prescrições & Medicamentos Associados */}
                             {((evo.prescricoes_detalhes && evo.prescricoes_detalhes.length > 0) ||

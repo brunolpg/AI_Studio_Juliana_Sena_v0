@@ -40,12 +40,19 @@ import type { HomeCareFichaCompleta } from "@/types/home-care";
 import { PrescriptionModal } from "./prescription-modal";
 import { HomeCareModal } from "./home-care-modal";
 import { ElasticityScalePicker } from "./elasticity-scale-picker";
+import { ApplicationMappingSection } from "./application-mapping-section";
+import {
+  getApplicationMode,
+  createEmptyDadosAplicacao,
+  hydrateDadosAplicacao,
+  sanitizeDadosAplicacaoForSave,
+} from "@/lib/clinical/application-mapping";
 import { useToast } from "@/components/ui/toast";
 import { useAuth } from "@/components/auth/auth-context";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { validateMultipleFiles } from "@/lib/validations/file-upload";
 import type { Client } from "@/types/client";
-import type { EvolutionType, ClinicalEvolution } from "@/types/clinical-record";
+import type { EvolutionType, ClinicalEvolution, DadosAplicacao } from "@/types/clinical-record";
 import { PROCEDIMENTOS_CADASTRAIS } from "@/lib/procedimentos-mock";
 
 interface EvolutionFormModalProps {
@@ -248,7 +255,8 @@ export function EvolutionFormModal({
         const proc = procedimentos.find(
           (p) =>
             (apt.procedimento_id && p.id === apt.procedimento_id) ||
-            (apt.procedimento && p.procedimento === apt.procedimento)
+            (apt.procedimento &&
+              p.procedimento?.trim().toLowerCase() === String(apt.procedimento).trim().toLowerCase())
         );
 
         const isProcUuid = proc?.id ? /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(proc.id) : false;
@@ -258,6 +266,9 @@ export function EvolutionFormModal({
         } else if (apt.procedimento) {
           setTipo(apt.procedimento);
           setProcedimentoId("");
+        }
+        if (apt.data) {
+          setDadosAplicacao((prev) => (prev.data ? prev : { ...prev, data: apt.data }));
         }
       }
     }
@@ -299,6 +310,36 @@ export function EvolutionFormModal({
   const [avaliacao, setAvaliacao] = useState("");
   const [plano, setPlano] = useState("");
 
+  // Seção condicional: Aplicação (Toxina Botulínica Facial / Profhilo Facial)
+  const [dadosAplicacao, setDadosAplicacao] = useState<DadosAplicacao>(() =>
+    createEmptyDadosAplicacao(todayStr)
+  );
+
+  const selectedProcedimentoObj = useMemo(() => {
+    const cleanTipo = (tipo || "").trim().toLowerCase();
+    return procedimentos.find(
+      (p) =>
+        (procedimentoId && p.id === procedimentoId) ||
+        (cleanTipo && p.procedimento?.trim().toLowerCase() === cleanTipo)
+    );
+  }, [procedimentos, procedimentoId, tipo]);
+
+  const applicationMode = useMemo(() => {
+    return getApplicationMode(
+      procedimentoId || selectedProcedimentoObj?.id,
+      selectedProcedimentoObj?.procedimento || tipo
+    );
+  }, [procedimentoId, selectedProcedimentoObj, tipo]);
+
+  // Remove reconstituicao_ml caso o procedimento mude para Profhilo Facial
+  useEffect(() => {
+    if (applicationMode === "profhilo") {
+      setDadosAplicacao((prev) =>
+        prev.reconstituicao_ml ? { ...prev, reconstituicao_ml: "" } : prev
+      );
+    }
+  }, [applicationMode]);
+
   // Estados dos Itens 5 e 6: Prescrições e Ficha de Home Care
   const [prescricoesDisponiveis, setPrescricoesDisponiveis] = useState<PrescricaoParaEvolucao[]>([]);
   const [isLoadingPrescricoes, setIsLoadingPrescricoes] = useState(false);
@@ -315,7 +356,12 @@ export function EvolutionFormModal({
         isInitializedRef.current = true;
 
         if (initialData) {
-          setTipo(initialData.tipo || initialData.tipo_atendimento || "");
+          const resolvedInitialTipo =
+            initialData.tipo_atendimento &&
+            getApplicationMode(initialData.procedimento_id, initialData.tipo_atendimento)
+              ? initialData.tipo_atendimento
+              : initialData.tipo || initialData.tipo_atendimento || "";
+          setTipo(resolvedInitialTipo);
           setProcedimentoId(initialData.procedimento_id || "");
           setStatus(initialData.status || "Ativo");
           setData(initialData.data || todayStr);
@@ -326,6 +372,9 @@ export function EvolutionFormModal({
           setObjetivo(initialData.objetivo || "");
           setAvaliacao(initialData.avaliacao || "");
           setPlano(initialData.plano || "");
+          setDadosAplicacao(
+            hydrateDadosAplicacao(initialData.dados_aplicacao, initialData.data || todayStr)
+          );
           setPa(initialData.sinaisVitais?.pressaoArterial || "");
           setFc(initialData.sinaisVitais?.frequenciaCardiaca ? String(initialData.sinaisVitais.frequenciaCardiaca) : "");
           setHidratacao(initialData.sinaisVitais?.hidratacaoCutanea !== undefined ? String(initialData.sinaisVitais.hidratacaoCutanea) : "");
@@ -356,6 +405,7 @@ export function EvolutionFormModal({
           setObjetivo("");
           setAvaliacao("");
           setPlano("");
+          setDadosAplicacao(createEmptyDadosAplicacao(todayStr));
           setPa("");
           setFc("");
           setHidratacao("");
@@ -526,6 +576,9 @@ export function EvolutionFormModal({
 
       const finalFotosList = isAdmin ? [] : [...existingFotosUrls, ...fotosUrls];
       const finalExamesList = [...existingExamesUrls, ...examesUrls];
+      const dadosAplicacaoPayload = applicationMode
+        ? sanitizeDadosAplicacaoForSave(dadosAplicacao, applicationMode)
+        : null;
 
       const res = initialData?.id
         ? await updateClinicalEvolutionAction(initialData.id, client.id, {
@@ -552,6 +605,7 @@ export function EvolutionFormModal({
             },
             avaliacao: avaliacao.trim(),
             plano: plano.trim(),
+            dados_aplicacao: dadosAplicacaoPayload,
             prescricoes_ids: selectedPrescricoesIds,
             home_care_ficha_id: selectedHomeCareFichaId || null,
           })
@@ -580,6 +634,7 @@ export function EvolutionFormModal({
             },
             avaliacao: avaliacao.trim(),
             plano: plano.trim(),
+            dados_aplicacao: dadosAplicacaoPayload,
             prescricoes_ids: selectedPrescricoesIds,
             home_care_ficha_id: selectedHomeCareFichaId || null,
           });
@@ -618,7 +673,7 @@ export function EvolutionFormModal({
 
   return (
     <div className="fixed inset-0 z-50 flex items-end sm:items-center landscape:items-center justify-center p-0 sm:p-4 landscape:p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto font-['Plus_Jakarta_Sans',sans-serif]">
-      <div className="relative w-full max-w-3xl bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl landscape:rounded-3xl border border-slate-200/90 dark:border-slate-800 shadow-2xl overflow-hidden max-h-[92dvh] sm:max-h-[85dvh] landscape:max-h-[85dvh] flex flex-col transition-all">
+      <div className={`relative w-full ${applicationMode ? "max-w-4xl" : "max-w-3xl"} bg-white dark:bg-slate-900 rounded-t-3xl sm:rounded-3xl landscape:rounded-3xl border border-slate-200/90 dark:border-slate-800 shadow-2xl overflow-hidden max-h-[92dvh] sm:max-h-[85dvh] landscape:max-h-[85dvh] flex flex-col transition-all`}>
         {/* Mobile Drag Handle */}
         <div className="sm:hidden landscape:hidden w-12 h-1.5 bg-slate-300 dark:bg-slate-700 rounded-full mx-auto mt-2.5 mb-1 shrink-0" />
 
@@ -937,12 +992,22 @@ export function EvolutionFormModal({
               />
             </div>
 
-            {/* Item 5: Prescrições & Medicamentos Associados */}
+            {/* Item 5 (Condicional): Aplicação — Toxina Botulínica Facial / Profhilo Facial */}
+            {applicationMode && (
+              <ApplicationMappingSection
+                mode={applicationMode}
+                value={dadosAplicacao}
+                onChange={setDadosAplicacao}
+                sectionNumber={5}
+              />
+            )}
+
+            {/* Item 5/6: Prescrições & Medicamentos Associados */}
             <div className="space-y-2.5 pt-3 border-t border-slate-200/80 dark:border-slate-800">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
                 <label className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
                   <Pill className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-                  <span>5. Prescrições & Medicamentos Associados</span>
+                  <span>{applicationMode ? "6" : "5"}. Prescrições & Medicamentos Associados</span>
                 </label>
                 <div className="flex items-center gap-2">
                   <span className="text-[10px] text-slate-400 dark:text-slate-500 font-normal">
@@ -1075,12 +1140,12 @@ export function EvolutionFormModal({
               )}
             </div>
 
-            {/* Item 6: Ficha de Home Care (Cuidados & Orientações) */}
+            {/* Item 6/7: Ficha de Home Care (Cuidados & Orientações) */}
             <div className="space-y-2.5 pt-3 border-t border-slate-200/80 dark:border-slate-800">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-1.5">
                 <label className="text-xs font-bold text-slate-800 dark:text-slate-200 flex items-center gap-1.5">
                   <FileHeart className="w-3.5 h-3.5 text-teal-600 dark:text-teal-400" />
-                  <span>6. Ficha de Home Care (Cuidados & Orientações)</span>
+                  <span>{applicationMode ? "7" : "6"}. Ficha de Home Care (Cuidados & Orientações)</span>
                 </label>
                 <span className="text-[10px] text-slate-400 dark:text-slate-500 font-normal">
                   Rotina pós-procedimento

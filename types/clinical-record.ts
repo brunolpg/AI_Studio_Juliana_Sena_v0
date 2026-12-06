@@ -12,6 +12,18 @@ export interface VitalSigns {
   imc?: number; // Mantido para referência geral, se necessário
 }
 
+export type ApplicationMode = "toxina" | "profhilo";
+
+export interface DadosAplicacao {
+  produto?: string;
+  lote?: string;
+  reconstituicao_ml?: string;
+  data?: string;
+  vencimento?: string;
+  musculos: Record<string, number | string>;
+  total_unidades: number;
+}
+
 export interface ClinicalEvolution {
   id: string;
   client_id: string;
@@ -31,6 +43,7 @@ export interface ClinicalEvolution {
   sinaisVitais?: VitalSigns;
   avaliacao: string; // Hipótese diagnóstica, diagnóstico fechado
   plano: string; // Conduta terapêutica, prescrições, orientações
+  dados_aplicacao?: DadosAplicacao | null;
   prescricoes_ids?: string[]; // IDs de public.prescricoes vinculadas
   home_care_ficha_id?: string | null; // ID da ficha de Home Care vinculada
   home_care_ficha?: {
