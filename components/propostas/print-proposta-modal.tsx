@@ -327,218 +327,197 @@ export function PrintPropostaModal({
                 </div>
               </div>
 
-              {/* 1. Grid de Identificação (Cartões com Cabeçalho Escuro Sólido) */}
-              <div className="space-y-3 mb-5">
-                {/* Linha 1: Paciente */}
-                <div className="rounded-lg overflow-hidden border border-slate-200 print-avoid-break break-inside-avoid">
-                  <div className="bg-[#004d40] text-white text-[10px] font-bold uppercase tracking-wider px-3 py-1.5">
+              {/* Identificação do Paciente */}
+              <div className="flex items-center justify-between p-4 sm:p-5 rounded-2xl border border-slate-200/80 bg-slate-50/50 w-full mb-6 print-avoid-break break-inside-avoid">
+                <div>
+                  <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block mb-1">
                     PACIENTE
-                  </div>
-                  <div className="bg-slate-50/90 text-slate-900 text-xs font-semibold px-3 py-2 flex items-center justify-between gap-3">
-                    <span className="font-bold text-slate-900">{pacienteNome}</span>
-                    <span className="text-[11px] font-medium text-slate-600 shrink-0">
-                      CPF: {formatCPF(pacienteCpf)}
-                      {idadeStr ? ` • ${idadeStr}` : ""}
+                  </span>
+                  <span className="text-base font-bold text-slate-900">
+                    {pacienteNome}
+                  </span>
+                  {idadeStr && (
+                    <span className="text-xs text-slate-500 font-medium ml-2">
+                      ({idadeStr})
                     </span>
-                  </div>
+                  )}
                 </div>
-
-                {/* Linha 2: Profissional Responsável */}
-                <div className="rounded-lg overflow-hidden border border-slate-200 print-avoid-break break-inside-avoid">
-                  <div className="bg-[#004d40] text-white text-[10px] font-bold uppercase tracking-wider px-3 py-1.5">
-                    PROFISSIONAL RESPONSÁVEL
-                  </div>
-                  <div className="bg-slate-50/90 text-slate-900 text-xs font-semibold px-3 py-2">
-                    {proposta.profissional || "Dra. Juliana Sena"}
-                  </div>
+                <div className="text-right">
+                  <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block mb-1">
+                    CPF
+                  </span>
+                  <span className="text-base font-bold text-slate-900">
+                    {formatCPF(pacienteCpf)}
+                  </span>
                 </div>
+              </div>
 
-                {/* Linha 3: Proposta & Data de Emissão */}
-                <div className="grid grid-cols-2 gap-3 print-avoid-break break-inside-avoid">
-                  <div className="rounded-lg overflow-hidden border border-slate-200 flex flex-col">
-                    <div className="bg-[#004d40] text-white text-[10px] font-bold uppercase tracking-wider px-3 py-1.5">
-                      PROPOSTA DE PLANEJAMENTO
-                    </div>
-                    <div className="bg-slate-50/90 text-slate-900 text-xs font-semibold px-3 py-2 flex-1">
-                      {proposta.titulo}
-                    </div>
-                  </div>
-
-                  <div className="rounded-lg overflow-hidden border border-slate-200 flex flex-col">
-                    <div className="bg-[#004d40] text-white text-[10px] font-bold uppercase tracking-wider px-3 py-1.5">
-                      DATA DE EMISSÃO
-                    </div>
-                    <div className="bg-slate-50/90 text-slate-900 text-xs font-semibold px-3 py-2 flex-1 flex items-center justify-between gap-2">
-                      <span>{formatDateBR(proposta.created_at)}</span>
-                      <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-white text-[#004d40] border border-[#004d40]/25">
-                        {statusLabel}
-                      </span>
-                    </div>
-                  </div>
+              {/* 1. Título & Objetivo Terapêutico */}
+              <div className="mb-6 p-4 rounded-2xl bg-teal-50/40 border border-teal-200/70 print-avoid-break break-inside-avoid">
+                <div className="flex items-center gap-2 mb-1.5">
+                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-teal-600 text-white uppercase tracking-wider">
+                    Plano Personalizado
+                  </span>
+                  <h2 className="text-sm font-bold text-teal-950">
+                    {proposta.titulo}
+                  </h2>
                 </div>
-
-                {/* Bloco de Objetivo Terapêutico */}
                 {proposta.objetivo && (
-                  <div className="rounded-lg overflow-hidden border border-slate-200 print-avoid-break break-inside-avoid">
-                    <div className="bg-[#004d40] text-white text-[10px] font-bold uppercase tracking-wider px-3 py-1.5">
-                      OBJETIVO CLÍNICO &amp; TERAPÊUTICO
-                    </div>
-                    <div className="bg-slate-50/90 p-3 text-xs text-slate-800 leading-relaxed whitespace-pre-line">
-                      {proposta.objetivo}
-                    </div>
-                  </div>
+                  <p className="text-xs text-slate-700 leading-relaxed whitespace-pre-line mt-2">
+                    <strong className="text-teal-950">Objetivo Terapêutico:</strong> {proposta.objetivo}
+                  </p>
                 )}
               </div>
 
-              {/* 2. Blocos das Opções de Protocolo (Estrutura de Orçamento Modular) */}
+              {/* 2. Opções Clínicas com Numeração e Tabela de Procedimentos */}
               {proposta.opcoes && proposta.opcoes.length > 0 && (
-                <div className="mb-5">
-                  {proposta.opcoes.map((opcao, idx) => {
-                    const subtotalOpcao = (opcao.procedimentos || []).reduce(
-                      (acc, curr) => acc + (curr.total || 0),
-                      0
-                    );
+                <div className="mb-6 space-y-4">
+                  <div className="border-b-2 border-teal-700/80 pb-1.5 flex items-center justify-between section-title">
+                    <h3 className="text-xs font-black text-teal-950 uppercase tracking-widest flex items-center gap-2">
+                      <span className="w-2 h-2 rounded-full bg-teal-600 inline-block" />
+                      OPÇÕES DE PLANEJAMENTO TERAPÊUTICO
+                    </h3>
+                    <span className="text-[10px] font-semibold text-slate-500">
+                      {proposta.opcoes.length} {proposta.opcoes.length === 1 ? "opção disponível" : "opções disponíveis"}
+                    </span>
+                  </div>
 
-                    return (
-                      <div
-                        key={opcao.id || idx}
-                        className="print-avoid-break break-inside-avoid"
-                      >
-                        {/* Bloco Superior de Cabeçalho da Opção */}
-                        <div className="bg-[#004d40] text-white rounded-lg p-3.5 mb-2">
-                          <h3 className="text-xs font-extrabold uppercase tracking-wider">
-                            {opcao.titulo || `OPÇÃO #${idx + 1}`}
-                          </h3>
-                          {opcao.descricao && (
-                            <p className="text-[11px] text-teal-50/90 mt-1 leading-relaxed">
-                              {opcao.descricao}
-                            </p>
-                          )}
-                          {opcao.beneficios && (
-                            <p className="text-[11px] text-teal-50/90 mt-1.5 pt-1.5 border-t border-white/15 leading-relaxed whitespace-pre-line">
-                              <span className="font-bold text-white">Benefícios:</span> {opcao.beneficios}
-                            </p>
-                          )}
-                        </div>
+                  <div className="space-y-4 pt-1">
+                    {proposta.opcoes.map((opcao, idx) => {
+                      const totalOpcao = opcao.procedimentos.reduce(
+                        (acc, curr) => acc + (curr.total || 0),
+                        0
+                      );
 
-                        {/* Tabela Itemizada de Procedimentos */}
-                        {opcao.procedimentos && opcao.procedimentos.length > 0 && (
-                          <div className="rounded-lg overflow-hidden border border-slate-200 bg-slate-50/70 mb-2">
-                            <div className="bg-[#004d40] text-white text-[10px] font-bold uppercase tracking-wider px-3 py-2 grid grid-cols-12 items-center gap-2">
-                              <div className="col-span-2">ITEM</div>
-                              <div className="col-span-5">PROCEDIMENTO</div>
-                              <div className="col-span-2 text-center">SESSÕES</div>
-                              <div className="col-span-3 text-right">VALOR</div>
+                      return (
+                        <div
+                          key={opcao.id || idx}
+                          className="rounded-2xl border border-slate-200 overflow-hidden print-avoid-break break-inside-avoid bg-white"
+                        >
+                          {/* Topo da Opção */}
+                          <div className="p-3.5 bg-slate-50/90 border-b border-slate-200 flex items-center justify-between flex-wrap gap-2">
+                            <div>
+                              <div className="flex items-center gap-2">
+                                <span className="w-5 h-5 rounded-md bg-teal-600 text-white font-bold text-[10px] flex items-center justify-center">
+                                  #{idx + 1}
+                                </span>
+                                <h4 className="text-xs font-bold text-slate-900">
+                                  {opcao.titulo || `Opção #${idx + 1}`}
+                                </h4>
+                              </div>
+                              {opcao.descricao && (
+                                <p className="text-[11px] text-slate-600 mt-1 leading-snug">
+                                  {opcao.descricao}
+                                </p>
+                              )}
                             </div>
-                            <div className="divide-y divide-slate-200/80">
-                              {opcao.procedimentos.map((proc, pIdx) => (
-                                <div
-                                  key={proc.procedimento_id || pIdx}
-                                  className="px-3 py-2.5 grid grid-cols-12 items-center gap-2 text-xs"
-                                >
-                                  <div className="col-span-2 font-mono font-semibold text-slate-600">
-                                    {String(pIdx + 1).padStart(3, "0")}
-                                  </div>
-                                  <div className="col-span-5">
-                                    <div className="font-bold text-slate-900 uppercase text-xs leading-snug">
-                                      {proc.nome_procedimento}
+
+                            <div className="text-right">
+                              <span className="text-[10px] font-semibold text-slate-500 block">Investimento Total</span>
+                              <span className="text-sm font-black text-teal-900">
+                                {formatCurrency(totalOpcao)}
+                              </span>
+                            </div>
+                          </div>
+
+                          {/* Tabela de Procedimentos Inclusos */}
+                          {opcao.procedimentos && opcao.procedimentos.length > 0 && (
+                            <div className="p-3">
+                              <table className="w-full text-left border-collapse text-xs print-avoid-break">
+                                <thead>
+                                  <tr className="bg-slate-50 text-slate-600 border-b border-slate-200 font-bold uppercase text-[9px]">
+                                    <th className="py-2 px-2.5">Procedimento</th>
+                                    <th className="py-2 px-2.5 text-center w-[15%]">Sessões</th>
+                                    <th className="py-2 px-2.5 text-right w-[20%]">Valor Unit.</th>
+                                    <th className="py-2 px-2.5 text-right w-[20%]">Subtotal</th>
+                                  </tr>
+                                </thead>
+                                <tbody className="divide-y divide-slate-100 text-[11px]">
+                                  {opcao.procedimentos.map((proc, pIdx) => (
+                                    <tr key={proc.procedimento_id || pIdx} className="hover:bg-slate-50/50">
+                                      <td className="py-2 px-2.5 font-semibold text-slate-800">
+                                        {proc.nome_procedimento}
+                                      </td>
+                                      <td className="py-2 px-2.5 text-center font-medium text-slate-600">
+                                        {proc.num_sessoes}
+                                      </td>
+                                      <td className="py-2 px-2.5 text-right text-slate-600">
+                                        {formatCurrency(proc.valor_sessao)}
+                                      </td>
+                                      <td className="py-2 px-2.5 text-right font-bold text-slate-900">
+                                        {formatCurrency(proc.total)}
+                                      </td>
+                                    </tr>
+                                  ))}
+                                </tbody>
+                              </table>
+                            </div>
+                          )}
+
+                          {/* Benefícios e Condições de Pagamento */}
+                          <div className="px-3 pb-3 pt-1 border-t border-slate-100 grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px]">
+                            {opcao.beneficios && (
+                              <div className="p-2.5 rounded-xl bg-emerald-50/50 border border-emerald-100">
+                                <span className="font-bold text-emerald-900 block mb-0.5">Benefícios Inclusos:</span>
+                                <p className="text-emerald-800 leading-relaxed whitespace-pre-line">
+                                  {opcao.beneficios}
+                                </p>
+                              </div>
+                            )}
+
+                            {opcao.formas_pagamento && opcao.formas_pagamento.length > 0 && (
+                              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200/70">
+                                <span className="font-bold text-slate-800 block mb-1">Condições de Pagamento:</span>
+                                <div className="space-y-1">
+                                  {opcao.formas_pagamento.map((fp, fIdx) => (
+                                    <div key={fIdx} className="flex items-center gap-1.5 text-slate-700">
+                                      <span className="w-1.5 h-1.5 rounded-full bg-teal-600 shrink-0" />
+                                      {fp.tipo === "a_vista" ? (
+                                        <span>
+                                          <strong>À Vista:</strong> com {fp.desconto || 0}% de desconto (
+                                          {formatCurrency(totalOpcao * (1 - (fp.desconto || 0) / 100))})
+                                        </span>
+                                      ) : (
+                                        <span>
+                                          <strong>Parcelamento:</strong> até {fp.num_parcelas || 1}x de{" "}
+                                          {formatCurrency(totalOpcao / (fp.num_parcelas || 1))} sem juros
+                                        </span>
+                                      )}
                                     </div>
-                                    <div className="text-[10px] text-slate-500 mt-0.5">
-                                      Valor unitário: {formatCurrency(proc.valor_sessao)} / sessão
-                                    </div>
-                                  </div>
-                                  <div className="col-span-2 text-center font-semibold text-slate-700">
-                                    {proc.num_sessoes}x
-                                  </div>
-                                  <div className="col-span-3 text-right font-bold text-slate-900">
-                                    {formatCurrency(proc.total)}
-                                  </div>
+                                  ))}
                                 </div>
-                              ))}
-                            </div>
+                              </div>
+                            )}
                           </div>
-                        )}
-
-                        {/* Bloco de Totais & Condições de Investimento da Opção */}
-                        <div className="rounded-lg overflow-hidden border border-slate-200 mb-5">
-                          <div className="bg-[#004d40] text-white text-[10px] font-bold uppercase tracking-wider px-3 py-1.5">
-                            INVESTIMENTO &amp; CONDIÇÕES DE PAGAMENTO
-                          </div>
-                          <div className="bg-slate-50 px-3 py-2 flex justify-between items-center text-xs text-slate-700 border-b border-slate-200">
-                            <span className="font-semibold uppercase tracking-wide text-[11px]">
-                              SUBTOTAL DOS PROCEDIMENTOS
-                            </span>
-                            <span className="font-bold text-slate-900">
-                              {formatCurrency(subtotalOpcao)}
-                            </span>
-                          </div>
-                          {opcao.formas_pagamento && opcao.formas_pagamento.length > 0 ? (
-                            <div className="divide-y divide-white/15">
-                              {opcao.formas_pagamento.map((fp, fIdx) => {
-                                if (fp.tipo === "a_vista") {
-                                  const desconto = fp.desconto || 0;
-                                  const valorFinal = subtotalOpcao * (1 - desconto / 100);
-                                  return (
-                                    <div
-                                      key={fIdx}
-                                      className="bg-[#004d40] text-white px-3 py-2.5 flex justify-between items-center gap-2 font-bold text-xs"
-                                    >
-                                      <span>
-                                        À VISTA{desconto > 0 ? ` (${desconto}% DE DESCONTO)` : ""}
-                                      </span>
-                                      <span className="shrink-0">{formatCurrency(valorFinal)}</span>
-                                    </div>
-                                  );
-                                }
-
-                                const parcelas = fp.num_parcelas || 1;
-                                const valorParcela = subtotalOpcao / parcelas;
-                                return (
-                                  <div
-                                    key={fIdx}
-                                    className="bg-[#004d40] text-white px-3 py-2.5 flex justify-between items-center gap-2 font-bold text-xs"
-                                  >
-                                    <span>
-                                      PARCELADO EM ATÉ {parcelas}X SEM JUROS ({parcelas}x de{" "}
-                                      {formatCurrency(valorParcela)})
-                                    </span>
-                                    <span className="shrink-0">{formatCurrency(subtotalOpcao)}</span>
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          ) : (
-                            <div className="bg-[#004d40] text-white px-3 py-2.5 flex justify-between items-center gap-2 font-bold text-xs">
-                              <span>INVESTIMENTO TOTAL</span>
-                              <span className="shrink-0">{formatCurrency(subtotalOpcao)}</span>
-                            </div>
-                          )}
                         </div>
-                      </div>
-                    );
-                  })}
+                      );
+                    })}
+                  </div>
                 </div>
               )}
 
               {/* 3. Cronograma Clínico Sugerido */}
               {proposta.cronograma?.etapas && proposta.cronograma.etapas.length > 0 && (
-                <div className="rounded-lg overflow-hidden border border-slate-200 mb-5 print-avoid-break break-inside-avoid">
-                  <div className="bg-[#004d40] text-white text-[10px] font-bold uppercase tracking-wider px-3 py-1.5 flex items-center justify-between gap-2">
-                    <span>{proposta.cronograma.titulo || "CRONOGRAMA CLÍNICO INICIAL"}</span>
-                    <span className="text-[10px] font-medium text-teal-50/90 normal-case">
-                      {proposta.cronograma.etapas.length}{" "}
-                      {proposta.cronograma.etapas.length === 1 ? "etapa" : "etapas"}
+                <div className="mb-6 space-y-3">
+                  <div className="border-b-2 border-teal-700/80 pb-1.5 flex items-center justify-between section-title">
+                    <h3 className="text-xs font-black text-teal-950 uppercase tracking-widest flex items-center gap-2">
+                      <span className="w-2 h-2 rounded-full bg-teal-600 inline-block" />
+                      {proposta.cronograma.titulo || "CRONOGRAMA CLÍNICO SUGERIDO"}
+                    </h3>
+                    <span className="text-[10px] font-semibold text-slate-500">
+                      Sequência programada ({proposta.cronograma.etapas.length} etapas)
                     </span>
                   </div>
-                  <div className="bg-slate-50/90">
+
+                  <div className="overflow-hidden rounded-xl border border-slate-200 print-avoid-break break-inside-avoid">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
-                        <tr className="bg-slate-100/90 text-slate-600 border-b border-slate-200 font-bold uppercase text-[10px] tracking-wider">
-                          <th className="py-2 px-3 w-[28%]">Período / Previsão</th>
-                          <th className="py-2 px-3 w-[72%]">Etapa / Procedimentos Programados</th>
+                        <tr className="bg-slate-100 text-slate-700 border-b border-slate-200 font-bold uppercase text-[10px]">
+                          <th className="py-2.5 px-3 w-[28%]">Período / Previsão</th>
+                          <th className="py-2.5 px-3 w-[72%]">Etapa / Procedimentos Programados</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-200/80">
+                      <tbody className="divide-y divide-slate-200">
                         {proposta.cronograma.etapas.map((etapa, idx) => {
                           const periodo =
                             etapa.tipo_data === "unica"
@@ -548,8 +527,8 @@ export function PrintPropostaModal({
                               : `${formatDateBR(etapa.data_inicio)} até ${formatDateBR(etapa.data_fim)}`;
 
                           return (
-                            <tr key={etapa.id || idx}>
-                              <td className="py-2.5 px-3 align-top font-bold text-[#004d40] text-[11px]">
+                            <tr key={etapa.id || idx} className="hover:bg-slate-50/50">
+                              <td className="py-2.5 px-3 align-top font-bold text-teal-900 text-[11px]">
                                 {periodo}
                               </td>
                               <td className="py-2.5 px-3 align-top text-slate-800 leading-relaxed text-[11px]">
@@ -566,20 +545,26 @@ export function PrintPropostaModal({
 
               {/* 4. Tópicos e Orientações Complementares */}
               {proposta.topicos && proposta.topicos.length > 0 && (
-                <div className="space-y-3 mb-5">
-                  {proposta.topicos.map((topico, idx) => (
-                    <div
-                      key={topico.id || idx}
-                      className="rounded-lg overflow-hidden border border-slate-200 print-avoid-break break-inside-avoid"
-                    >
-                      <div className="bg-[#004d40] text-white text-[10px] font-bold uppercase tracking-wider px-3 py-1.5">
-                        {topico.titulo || `ORIENTAÇÃO #${idx + 1}`}
+                <div className="mb-6 space-y-3">
+                  <div className="border-b-2 border-slate-400 pb-1.5 flex items-center justify-between section-title">
+                    <h3 className="text-xs font-black text-slate-800 uppercase tracking-widest flex items-center gap-2">
+                      <span className="w-2 h-2 rounded-full bg-slate-600 inline-block" />
+                      ORIENTAÇÕES & CONSIDERAÇÕES COMPLEMENTARES
+                    </h3>
+                  </div>
+
+                  <div className="space-y-2.5 pt-1">
+                    {proposta.topicos.map((topico, idx) => (
+                      <div key={topico.id || idx} className="p-3 rounded-xl bg-slate-50 border border-slate-200/70 print-avoid-break break-inside-avoid text-xs">
+                        <h4 className="font-bold text-slate-900 mb-1">
+                          {topico.titulo}
+                        </h4>
+                        <p className="text-slate-700 leading-relaxed whitespace-pre-line text-[11px]">
+                          {topico.texto}
+                        </p>
                       </div>
-                      <div className="bg-slate-50/90 p-3 text-xs text-slate-800 leading-relaxed whitespace-pre-line">
-                        {topico.texto}
-                      </div>
-                    </div>
-                  ))}
+                    ))}
+                  </div>
                 </div>
               )}
             </div>
