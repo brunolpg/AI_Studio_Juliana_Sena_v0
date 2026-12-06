@@ -121,16 +121,39 @@ export async function POST(request: NextRequest) {
     const supabase = auth.supabase;
 
     // 3. Busca dados completos do paciente ativo (soft delete: deleted_at IS NULL)
-    const { data: paciente, error: pacError } = await supabase
-      .from("pacientes")
-      .select("id, nome, telefone, data_nascimento, cpf, email")
-      .eq("id", paciente_id)
-      .is("deleted_at", null)
-      .maybeSingle();
+    //    e o título atualizado do modelo selecionado (quando modelo_id informado)
+    const [{ data: paciente, error: pacError }, modeloResult] = await Promise.all([
+      supabase
+        .from("pacientes")
+        .select("id, nome, telefone, data_nascimento, cpf, email")
+        .eq("id", paciente_id)
+        .is("deleted_at", null)
+        .maybeSingle(),
+      modelo_id
+        ? supabase
+            .from("termos_modelos")
+            .select("titulo")
+            .eq("id", modelo_id)
+            .maybeSingle()
+        : Promise.resolve({ data: null, error: null }),
+    ]);
 
     if (pacError || !paciente) {
       return jsonError(404, "Paciente não encontrado ou inativo.");
     }
+
+    const modeloTituloDb =
+      typeof modeloResult.data?.titulo === "string"
+        ? modeloResult.data.titulo.trim()
+        : "";
+    const snapshotTituloFinal =
+      modeloTituloDb ||
+      conteudo_snapshot.titulo?.trim() ||
+      procedimento_nome;
+    const conteudoSnapshotFinal = {
+      ...conteudo_snapshot,
+      titulo: snapshotTituloFinal,
+    };
 
     // 4. Gera o PDF do termo assinado
     const termoId = randomUUID();
@@ -153,7 +176,7 @@ export async function POST(request: NextRequest) {
           cpf: paciente.cpf,
           email: paciente.email,
         },
-        conteudoSnapshot: conteudo_snapshot,
+        conteudoSnapshot: conteudoSnapshotFinal,
         signatureDataUrl: signature_data_url,
       });
     } catch (pdfErr: unknown) {
@@ -189,7 +212,7 @@ export async function POST(request: NextRequest) {
         modelo_id: modelo_id ?? null,
         procedimento_nome,
         data: dataFinal,
-        conteudo_snapshot,
+        conteudo_snapshot: conteudoSnapshotFinal,
         assinado: true,
         origem_pdf: "gerado",
         pdf_path: pdfPath,
