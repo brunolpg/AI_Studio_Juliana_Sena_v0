@@ -67,6 +67,7 @@ export const homeCareModeloSchema = z.object({
     .trim()
     .min(3, "O título do protocolo deve ter pelo menos 3 caracteres"),
   incluir_atencao_critica: z.boolean().default(true),
+  atencao_critica_topico_id: z.string().uuid().optional().nullable(),
   atencao_critica_titulo: z.string().trim().optional().nullable(),
   atencao_critica_texto: z.string().trim().optional().nullable(),
   incluir_recomendacoes: z.boolean().default(false),

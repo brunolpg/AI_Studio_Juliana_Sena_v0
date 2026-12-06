@@ -706,6 +706,8 @@ export async function saveHomeCareModelo(
 ): Promise<{
   success: boolean;
   data?: HomeCareModelo;
+  topicos?: HomeCareTopico[];
+  atencaoCriticaTopicoId?: string;
   error?: string;
 }> {
   try {
@@ -739,24 +741,90 @@ export async function saveHomeCareModelo(
 
     const nowIso = new Date().toISOString();
     const incluirAtencaoCritica = validData.incluir_atencao_critica !== false;
+    const atencaoCriticaTitulo = incluirAtencaoCritica
+      ? validData.atencao_critica_titulo?.trim() || null
+      : null;
+    const atencaoCriticaTexto = incluirAtencaoCritica
+      ? validData.atencao_critica_texto?.trim() || null
+      : null;
+
+    // 1. Sincronizar CUIDADOS no catálogo central home_care_topicos
+    const processadosCuidados: Array<{
+      topico_id: string;
+      titulo: string;
+      texto: string;
+      ordem: number;
+    }> = [];
+    for (let i = 0; i < validData.cuidados.length; i++) {
+      const item = validData.cuidados[i];
+      const topicoId = await upsertCatalogTopic(adminDb, "CUIDADOS", {
+        topico_id: item.topico_id || undefined,
+        titulo: item.titulo,
+        texto: item.texto,
+      });
+
+      processadosCuidados.push({
+        topico_id: topicoId,
+        titulo: item.titulo.trim(),
+        texto: item.texto.trim(),
+        ordem: i + 1,
+      });
+    }
+
+    // 2. Sincronizar RECOMENDAÇÕES no catálogo central (quando ativo)
+    const processadasRecomendacoes: Array<{
+      topico_id: string;
+      titulo: string;
+      texto: string;
+      ordem: number;
+    }> = [];
+    if (validData.incluir_recomendacoes && validData.recomendacoes?.length) {
+      for (let i = 0; i < validData.recomendacoes.length; i++) {
+        const item = validData.recomendacoes[i];
+        const topicoId = await upsertCatalogTopic(adminDb, "RECOMENDACOES", {
+          topico_id: item.topico_id || undefined,
+          titulo: item.titulo,
+          texto: item.texto,
+        });
+
+        processadasRecomendacoes.push({
+          topico_id: topicoId,
+          titulo: item.titulo.trim(),
+          texto: item.texto.trim(),
+          ordem: i + 1,
+        });
+      }
+    }
+
+    // 3. Sincronizar ATENÇÃO CRÍTICA no catálogo central (sem bloquear o salvamento)
+    let atencaoCriticaTopicoId: string | undefined;
+    if (incluirAtencaoCritica && atencaoCriticaTexto) {
+      try {
+        atencaoCriticaTopicoId = await upsertCatalogTopic(
+          adminDb,
+          "ATENCAO_CRITICA",
+          {
+            topico_id: validData.atencao_critica_topico_id || undefined,
+            titulo: atencaoCriticaTitulo || "ATENÇÃO CRÍTICA — CUIDADOS",
+            texto: atencaoCriticaTexto,
+          }
+        );
+      } catch (catErr: any) {
+        console.warn(
+          "Aviso ao sincronizar tópico de Atenção Crítica no catálogo:",
+          catErr?.message
+        );
+      }
+    }
 
     const modeloPayload = {
       nome: validData.nome.trim(),
       titulo_protocolo: validData.titulo_protocolo.trim(),
       incluir_atencao_critica: incluirAtencaoCritica,
-      atencao_critica_titulo: incluirAtencaoCritica
-        ? validData.atencao_critica_titulo?.trim() || null
-        : null,
-      atencao_critica_texto: incluirAtencaoCritica
-        ? validData.atencao_critica_texto?.trim() || null
-        : null,
+      atencao_critica_titulo: atencaoCriticaTitulo,
+      atencao_critica_texto: atencaoCriticaTexto,
       incluir_recomendacoes: Boolean(validData.incluir_recomendacoes),
-      cuidados: validData.cuidados.map((c, idx) => ({
-        topico_id: c.topico_id || null,
-        titulo: c.titulo.trim(),
-        texto: c.texto.trim(),
-        ordem: idx + 1,
-      })),
+      cuidados: processadosCuidados,
       cronograma: (validData.cronograma || []).map((cr, idx) => ({
         ordem: idx + 1,
         dia_inicio: cr.dia_inicio,
@@ -768,12 +836,7 @@ export async function saveHomeCareModelo(
         objetivo_clinico: cr.objetivo_clinico.trim(),
       })),
       recomendacoes: validData.incluir_recomendacoes
-        ? (validData.recomendacoes || []).map((r, idx) => ({
-            topico_id: r.topico_id || null,
-            titulo: r.titulo.trim(),
-            texto: r.texto.trim(),
-            ordem: idx + 1,
-          }))
+        ? processadasRecomendacoes
         : [],
       profissional: profissionalNome,
       updated_at: nowIso,
@@ -801,6 +864,20 @@ export async function saveHomeCareModelo(
       throw error || new Error("Não foi possível salvar o modelo de Home Care.");
     }
 
+    // Recarrega lista atualizada de tópicos do catálogo para sincronização imediata da UI
+    const { data: topicosAtualizados, error: topicosError } = await adminDb
+      .from("home_care_topicos")
+      .select("*")
+      .order("grupo", { ascending: true })
+      .order("titulo", { ascending: true });
+
+    if (topicosError) {
+      console.warn(
+        "Aviso ao recarregar home_care_topicos após salvar modelo:",
+        topicosError.message
+      );
+    }
+
     try {
       revalidatePath("/dashboard");
     } catch {}
@@ -813,6 +890,10 @@ export async function saveHomeCareModelo(
         cronograma: Array.isArray(data.cronograma) ? data.cronograma : [],
         recomendacoes: Array.isArray(data.recomendacoes) ? data.recomendacoes : [],
       } as HomeCareModelo,
+      topicos: topicosError
+        ? undefined
+        : ((topicosAtualizados as HomeCareTopico[]) || []),
+      atencaoCriticaTopicoId,
     };
   } catch (err: any) {
     console.error("Erro em saveHomeCareModelo:", err);

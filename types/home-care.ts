@@ -140,6 +140,7 @@ export interface SaveHomeCareModeloInput {
   nome: string;
   titulo_protocolo: string;
   incluir_atencao_critica?: boolean;
+  atencao_critica_topico_id?: string | null;
   atencao_critica_titulo?: string | null;
   atencao_critica_texto?: string | null;
   incluir_recomendacoes?: boolean;

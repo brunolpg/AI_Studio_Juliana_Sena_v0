@@ -16,6 +16,7 @@ import {
   Save,
 } from "lucide-react";
 import {
+  getHomeCareCatalogAndFormulas,
   saveHomeCareModelo,
   deleteHomeCareModelo,
 } from "@/app/actions/home-care";
@@ -40,7 +41,8 @@ interface HomeCareModeloModalProps {
   initialModeloId?: string | null;
   topicosCatalogo: HomeCareTopico[];
   formulas: HomeCareFormulaOption[];
-  onSaved: (modelo: HomeCareModelo) => void;
+  onSaved: (modelo: HomeCareModelo, topicosAtualizados?: HomeCareTopico[]) => void;
+  onCatalogUpdated?: (topicos: HomeCareTopico[]) => void;
   onDeleted?: (id: string) => void;
 }
 
@@ -100,6 +102,7 @@ export function HomeCareModeloModal({
   topicosCatalogo,
   formulas,
   onSaved,
+  onCatalogUpdated,
   onDeleted,
 }: HomeCareModeloModalProps) {
   const { toast } = useToast();
@@ -158,10 +161,20 @@ export function HomeCareModeloModal({
     setNome(modelo.nome || "");
     setTituloProtocolo(modelo.titulo_protocolo || DEFAULT_TITULO_PROTOCOLO);
     setIncluirAtencaoCritica(modelo.incluir_atencao_critica !== false);
-    setAtencaoCriticaTitulo(
-      modelo.atencao_critica_titulo || DEFAULT_ATENCAO_CRITICA_TITULO
-    );
+    const resolvedAtencaoTitulo =
+      modelo.atencao_critica_titulo || DEFAULT_ATENCAO_CRITICA_TITULO;
+    setAtencaoCriticaTitulo(resolvedAtencaoTitulo);
     setAtencaoCriticaTexto(modelo.atencao_critica_texto || "");
+    const matchedAtencao =
+      modelo.incluir_atencao_critica !== false && resolvedAtencaoTitulo.trim()
+        ? topicosCatalogo.find(
+            (t) =>
+              t.grupo === "ATENCAO_CRITICA" &&
+              t.titulo.trim().toLowerCase() ===
+                resolvedAtencaoTitulo.trim().toLowerCase()
+          )
+        : undefined;
+    setSelectedAtencaoCatalogoId(matchedAtencao?.id || "");
     setIncluirRecomendacoes(Boolean(modelo.incluir_recomendacoes));
 
     if (Array.isArray(modelo.cuidados) && modelo.cuidados.length > 0) {
@@ -272,6 +285,14 @@ export function HomeCareModeloModal({
   };
 
   const handleSelectCuidadoCatalogo = (localId: string, topicoId: string) => {
+    if (!topicoId) {
+      setCuidados((prev) =>
+        prev.map((item) =>
+          item.localId === localId ? { ...item, topico_id: null } : item
+        )
+      );
+      return;
+    }
     const found = topicosCatalogo.find((t) => t.id === topicoId);
     if (!found) return;
     setCuidados((prev) =>
@@ -401,6 +422,14 @@ export function HomeCareModeloModal({
     localId: string,
     topicoId: string
   ) => {
+    if (!topicoId) {
+      setRecomendacoes((prev) =>
+        prev.map((item) =>
+          item.localId === localId ? { ...item, topico_id: null } : item
+        )
+      );
+      return;
+    }
     const found = topicosCatalogo.find((t) => t.id === topicoId);
     if (!found) return;
     setRecomendacoes((prev) =>
@@ -572,6 +601,9 @@ export function HomeCareModeloModal({
       nome: nome.trim(),
       titulo_protocolo: tituloProtocolo.trim(),
       incluir_atencao_critica: incluirAtencaoCritica,
+      atencao_critica_topico_id: incluirAtencaoCritica
+        ? selectedAtencaoCatalogoId || null
+        : null,
       atencao_critica_titulo: incluirAtencaoCritica
         ? atencaoCriticaTitulo.trim()
         : null,
@@ -619,7 +651,62 @@ export function HomeCareModeloModal({
         return;
       }
 
+      const modeloSalvo = res.data;
       const isUpdate = Boolean(selectedModeloId);
+
+      setSelectedModeloId(modeloSalvo.id);
+
+      if (
+        Array.isArray(modeloSalvo.cuidados) &&
+        modeloSalvo.cuidados.length > 0
+      ) {
+        const sortedCuidados = [...modeloSalvo.cuidados].sort(
+          (a, b) => (a.ordem ?? 0) - (b.ordem ?? 0)
+        );
+        setCuidados((prev) =>
+          sortedCuidados.map((c, idx) => ({
+            localId: prev[idx]?.localId || createLocalId(),
+            topico_id: c.topico_id || null,
+            titulo: c.titulo || "",
+            texto: c.texto || "",
+          }))
+        );
+      }
+
+      if (incluirRecomendacoes && Array.isArray(modeloSalvo.recomendacoes)) {
+        const sortedRecomendacoes = [...modeloSalvo.recomendacoes].sort(
+          (a, b) => (a.ordem ?? 0) - (b.ordem ?? 0)
+        );
+        setRecomendacoes((prev) =>
+          sortedRecomendacoes.map((r, idx) => ({
+            localId: prev[idx]?.localId || createLocalId(),
+            topico_id: r.topico_id || null,
+            titulo: r.titulo || "",
+            texto: r.texto || "",
+          }))
+        );
+      }
+
+      if (incluirAtencaoCritica && res.atencaoCriticaTopicoId) {
+        setSelectedAtencaoCatalogoId(res.atencaoCriticaTopicoId);
+      }
+
+      let updatedTopicos = res.topicos;
+      if (Array.isArray(updatedTopicos)) {
+        onCatalogUpdated?.(updatedTopicos);
+      } else {
+        try {
+          const catRes = await getHomeCareCatalogAndFormulas();
+          updatedTopicos = catRes.topicos || [];
+          onCatalogUpdated?.(updatedTopicos);
+        } catch (catErr) {
+          console.warn(
+            "Aviso ao recarregar catálogo após salvar modelo:",
+            catErr
+          );
+        }
+      }
+
       setSuccessMsg(
         isUpdate
           ? "Modelo atualizado com sucesso!"
@@ -628,10 +715,10 @@ export function HomeCareModeloModal({
       toast({
         type: "success",
         title: isUpdate ? "Modelo atualizado!" : "Modelo criado com sucesso!",
-        description: `O modelo "${res.data.nome}" já está disponível para uso.`,
+        description: `O modelo "${modeloSalvo.nome}" já está disponível para uso.`,
       });
 
-      onSaved(res.data);
+      onSaved(modeloSalvo, updatedTopicos);
     } catch (err: unknown) {
       const msg =
         err instanceof Error

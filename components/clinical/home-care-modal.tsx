@@ -603,7 +603,25 @@ export function HomeCareModal({
     }
   };
 
-  const handleModeloSaved = (modeloSalvo: HomeCareModelo) => {
+  const handleCatalogUpdated = (topicosAtualizados: HomeCareTopico[]) => {
+    setTopicosCatalogo(topicosAtualizados);
+  };
+
+  const handleModeloSaved = async (
+    modeloSalvo: HomeCareModelo,
+    topicosAtualizados?: HomeCareTopico[]
+  ) => {
+    if (Array.isArray(topicosAtualizados)) {
+      setTopicosCatalogo(topicosAtualizados);
+    } else {
+      try {
+        const catRes = await getHomeCareCatalogAndFormulas();
+        setTopicosCatalogo(catRes.topicos || []);
+      } catch (err) {
+        console.warn("Aviso ao recarregar catálogo de tópicos:", err);
+      }
+    }
+
     setModelos((prev) => {
       const exists = prev.some((m) => m.id === modeloSalvo.id);
       const next = exists
@@ -1457,6 +1475,7 @@ export function HomeCareModal({
       topicosCatalogo={topicosCatalogo}
       formulas={formulasCatalogo}
       onSaved={handleModeloSaved}
+      onCatalogUpdated={handleCatalogUpdated}
       onDeleted={handleModeloDeleted}
     />
     </>
