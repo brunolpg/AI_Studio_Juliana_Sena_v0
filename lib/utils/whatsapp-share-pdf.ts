@@ -1996,13 +1996,40 @@ export interface HomeCarePdfInput {
 
 export async function generateHomeCarePdf(input: HomeCarePdfInput): Promise<File> {
   const { ficha, patientName, patientCpf } = input;
+  const tituloProtocolo =
+    ficha.titulo_protocolo?.trim() || "Protocolo de Cuidados Domiciliares (Home Care)";
   const doc = await PdfDocBuilder.create({
     title: `Home Care - ${patientName}`,
-    subject: `Protocolo de Cuidados Domiciliares - ${ficha.titulo_protocolo}`,
+    subject: `Protocolo de Cuidados Domiciliares - ${tituloProtocolo}`,
     author: ficha.profissional || PROF.nome,
   });
 
   doc.drawInstitutionalHeader("PROTOCOLO DE CUIDADOS DOMICILIARES (HOME CARE)");
+
+  // Título específico do protocolo (1:1 com o modal de impressão)
+  const protocolTitleLines = wrapText(tituloProtocolo, CONTENT_W, doc.bold, 12.5);
+  const protocolBlockH = 12 + protocolTitleLines.length * 16 + 8;
+  doc.ensureGroup(protocolBlockH + 14);
+  doc.text("PROTOCOLO DE ORIENTAÇÕES", MARGIN, doc.y - 7, {
+    font: doc.bold,
+    size: 7.2,
+    color: PALETTE.slate500,
+  });
+  doc.lines(protocolTitleLines, MARGIN, doc.y - 12, {
+    font: doc.bold,
+    size: 12.5,
+    color: PALETTE.slate900,
+    leading: 16,
+  });
+  doc.y -= protocolBlockH;
+  doc.page.drawLine({
+    start: { x: MARGIN, y: doc.y },
+    end: { x: PAGE_W - MARGIN, y: doc.y },
+    thickness: 0.7,
+    color: PALETTE.slate200,
+  });
+  doc.y -= 14;
+
   doc.drawSimplePatientCard(patientName, patientCpf);
 
   // Atenção Crítica (Card Âmbar)

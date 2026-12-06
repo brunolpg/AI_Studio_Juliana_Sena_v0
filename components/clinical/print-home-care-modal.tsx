@@ -81,6 +81,8 @@ export function PrintHomeCareModal({
   const pacienteNome = client?.nome || ficha.paciente?.nome || "Paciente";
   const pacienteCpf = client?.cpf || ficha.paciente?.cpf;
   const pacienteTelefone = client?.telefone || (client as any)?.whatsapp;
+  const tituloProtocolo =
+    ficha.titulo_protocolo?.trim() || "Protocolo de Cuidados Domiciliares (Home Care)";
 
   const statusLabel = ficha.status || "Ativo";
   const statusBadgeClass =
@@ -107,7 +109,7 @@ export function PrintHomeCareModal({
 
       await sharePdfViaWhatsApp({
         file: pdfFile,
-        documentTitle: `Home Care - ${ficha.titulo_protocolo}`,
+        documentTitle: `Home Care - ${tituloProtocolo}`,
         patientName: pacienteNome,
         patientPhone: pacienteTelefone,
       });
@@ -131,7 +133,7 @@ export function PrintHomeCareModal({
   };
 
   return (
-    <div className="fixed inset-0 z-60 flex items-center justify-center p-3 sm:p-4 md:p-6 bg-on-surface/50 backdrop-blur-xs animate-in fade-in duration-200 print:p-0 print:bg-surface print:fixed print:inset-0">
+    <div className="fixed inset-0 z-60 flex items-center justify-center p-3 sm:p-4 md:p-6 bg-on-surface/50 backdrop-blur-xs animate-in fade-in duration-200 print:p-0 print:bg-surface-container-lowest print:fixed print:inset-0">
       {/* Link de carregamento direto e à prova de falhas para a fonte Plus Jakarta Sans */}
       <link rel="preconnect" href="https://fonts.googleapis.com" />
       <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
@@ -140,15 +142,42 @@ export function PrintHomeCareModal({
         href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700;800&display=swap"
       />
 
-      {/* Injeção à prova de falhas da fonte Plus Jakarta Sans */}
+      {/* Injeção à prova de falhas da fonte Plus Jakarta Sans e tokens de papel em @media print */}
       <style dangerouslySetInnerHTML={{ __html: `
         .metropolis-font,
         .metropolis-font * {
           font-family: 'Plus Jakarta Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif !important;
         }
+        @media print {
+          #home-care-print-area {
+            --md-sys-color-surface: #f8fafc;
+            --md-sys-color-surface-container-lowest: #ffffff;
+            --md-sys-color-surface-container-low: #f8fafc;
+            --md-sys-color-surface-container: #f1f5f9;
+            --md-sys-color-surface-container-high: #e2e8f0;
+            --md-sys-color-on-surface: #0f172a;
+            --md-sys-color-on-surface-variant: #475569;
+            --md-sys-color-outline: #94a3b8;
+            --md-sys-color-outline-variant: #cbd5e1;
+            --md-sys-color-primary: #0d9488;
+            --md-sys-color-primary-container: #ccfbf1;
+            --md-sys-color-on-primary-container: #115e59;
+            --md-sys-color-warning: #d97706;
+            --md-sys-color-warning-container: #fef3c7;
+            --md-sys-color-on-warning-container: #78350f;
+            --md-sys-color-success: #16a34a;
+            --md-sys-color-success-container: #dcfce7;
+            --md-sys-color-on-success-container: #14532d;
+            box-shadow: none !important;
+            border: none !important;
+            margin: 0 !important;
+            width: 100% !important;
+            min-height: auto !important;
+          }
+        }
       `}} />
 
-      <div className="w-full max-w-4xl max-h-[85dvh] bg-surface rounded-md-2xl sm:rounded-md-3xl border border-outline-variant shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-200 print:border-none print:shadow-none print:max-h-none print:rounded-none">
+      <div className="w-full max-w-4xl max-h-[85dvh] bg-surface rounded-md-2xl sm:rounded-md-3xl border border-outline-variant shadow-2xl flex flex-col overflow-hidden animate-in zoom-in-95 duration-200 print:border-none print:shadow-none print:max-h-none print:rounded-none print:bg-surface-container-lowest">
         {/* Barra Superior de Ações (Oculta na Impressão) */}
         <div className="flex items-center justify-between p-4 sm:p-5 border-b border-outline-variant bg-surface-container-low shrink-0 print:hidden flex-wrap gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
@@ -156,10 +185,17 @@ export function PrintHomeCareModal({
               <HeartHandshake className="w-5 h-5 text-primary" />
             </div>
             <div className="min-w-0">
-              <h3 className="text-sm sm:text-base font-bold text-on-surface truncate">
+              <h3
+                className="text-sm sm:text-base font-bold text-on-surface truncate"
+                title={tituloProtocolo}
+              >
                 Orientações Home Care
               </h3>
               <div className="flex items-center gap-2 text-[11px] text-on-surface-variant flex-wrap">
+                <span className="font-medium text-on-surface truncate max-w-[260px] sm:max-w-[360px]">
+                  {tituloProtocolo}
+                </span>
+                <span>•</span>
                 <span>{pacienteNome}</span>
                 <span>•</span>
                 <span>Emissão: {formatDateBR(ficha.data_home_care)}</span>
@@ -180,7 +216,7 @@ export function PrintHomeCareModal({
                   onEdit(ficha);
                   onClose();
                 }}
-                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md-full border border-outline-variant bg-surface-container text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] px-3.5 py-2 text-xs font-semibold rounded-md-full border border-outline-variant bg-surface-container text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer"
               >
                 <Edit2 className="w-3.5 h-3.5 text-primary" />
                 <span>Editar Orientações</span>
@@ -192,7 +228,7 @@ export function PrintHomeCareModal({
               type="button"
               onClick={handleShareWhatsApp}
               disabled={isSharingWhatsApp || isGeneratingPdf}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md-full border border-outline-variant bg-surface-container text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer disabled:opacity-60"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] px-3.5 py-2 text-xs font-semibold rounded-md-full border border-outline-variant bg-surface-container text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer disabled:opacity-60"
               title="Compartilhar orientações em PDF pelo WhatsApp"
             >
               {isSharingWhatsApp ? (
@@ -208,7 +244,7 @@ export function PrintHomeCareModal({
               type="button"
               onClick={handlePrint}
               disabled={isGeneratingPdf || isSharingWhatsApp}
-              className="inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md-full border border-transparent bg-primary text-on-primary hover:brightness-105 transition-all shadow-sm cursor-pointer disabled:opacity-60"
+              className="inline-flex items-center justify-center gap-1.5 min-h-[44px] min-w-[44px] px-3.5 py-2 text-xs font-semibold rounded-md-full border border-transparent bg-primary text-on-primary hover:brightness-105 transition-all shadow-sm cursor-pointer disabled:opacity-60"
             >
               {isGeneratingPdf ? (
                 <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -231,12 +267,12 @@ export function PrintHomeCareModal({
         </div>
 
         {/* Pré-visualização da Folha A4 */}
-        <div className="flex-1 overflow-y-auto overflow-x-auto p-4 sm:p-6 bg-surface-container/40 print:p-0 print:overflow-visible">
+        <div className="flex-1 overflow-y-auto overflow-x-auto p-4 sm:p-6 bg-surface-container/40 print:p-0 print:bg-surface-container-lowest print:overflow-visible">
           {/* Folha de Impressão A4 */}
           <div
             id="home-care-print-area"
             ref={printAreaRef}
-            className="w-[210mm] min-h-[297mm] bg-white text-slate-900 p-[16mm] sm:p-[16mm] shadow-lg border border-slate-200 flex flex-col justify-between space-y-6 mx-auto metropolis-font"
+            className="w-[210mm] min-h-[297mm] bg-surface-container-lowest text-on-surface p-[16mm] sm:p-[16mm] shadow-lg border border-outline-variant flex flex-col justify-between space-y-6 mx-auto metropolis-font print:shadow-none print:border-none print:w-full print:min-h-0"
             style={{
               boxSizing: "border-box",
               fontFamily: "'Plus Jakarta Sans', sans-serif",
@@ -244,59 +280,69 @@ export function PrintHomeCareModal({
           >
             <div>
               {/* Cabeçalho do Relatório */}
-              <div className="flex items-center justify-between border-b border-slate-900 pb-3 mb-6 w-full print-avoid-break break-inside-avoid">
-                {/* Lado Esquerdo: Logo + Coluna com Título, Nome e Especialidade */}
-                <div className="flex items-center gap-4">
+              <div className="flex items-center justify-between gap-4 border-b border-on-surface pb-3 mb-5 w-full print-avoid-break break-inside-avoid">
+                {/* Lado Esquerdo: Logo + Coluna com Categoria, Nome e Especialidade */}
+                <div className="flex items-center gap-4 min-w-0">
                   {/* Logo da Clínica */}
                   <img
                     src="/logo-clinica.png"
                     alt="Logo Clínica"
-                    className="h-16 w-auto object-contain flex-shrink-0"
+                    className="h-16 w-auto object-contain shrink-0"
                     referrerPolicy="no-referrer"
                   />
 
                   {/* Coluna de Textos Alinhados à Esquerda */}
-                  <div className="flex flex-col justify-center">
-                    {/* Título do Documento (Acima do nome) */}
-                    <span className="text-xs sm:text-sm font-bold tracking-wider text-slate-800 uppercase whitespace-nowrap leading-tight mb-0.5">
+                  <div className="flex flex-col justify-center min-w-0">
+                    {/* Etiqueta/Categoria do Documento (Acima do nome) */}
+                    <span className="text-[11px] sm:text-xs font-bold tracking-wider text-on-surface-variant uppercase leading-tight mb-0.5">
                       PROTOCOLO DE CUIDADOS DOMICILIARES (HOME CARE)
                     </span>
 
-                    {/* Nome da Profissional (Alinhado logo abaixo do título) */}
-                    <span className="text-base font-bold text-slate-900 whitespace-nowrap leading-tight">
+                    {/* Nome da Profissional (Alinhado logo abaixo da categoria) */}
+                    <span className="text-base font-bold text-on-surface whitespace-nowrap leading-tight">
                       Juliana Sena de Souza Vieira
                     </span>
 
                     {/* Especialidade */}
-                    <span className="text-xs text-slate-500 font-medium leading-tight">
+                    <span className="text-xs text-on-surface-variant font-medium leading-tight">
                       Enfermeira Esteta
                     </span>
                   </div>
                 </div>
 
-                {/* Lado Direito: Apenas o Registro Profissional */}
-                <div className="text-right flex-shrink-0">
-                  <span className="text-[10px] sm:text-xs font-medium text-slate-500 whitespace-nowrap">
+                {/* Lado Direito: Registro Profissional */}
+                <div className="text-right shrink-0">
+                  <span className="text-[10px] sm:text-xs font-medium text-on-surface-variant whitespace-nowrap">
                     COREN-BA 366.344
                   </span>
                 </div>
               </div>
 
+              {/* Título Específico do Protocolo */}
+              <div className="mb-5 pb-3 border-b border-outline-variant print-avoid-break break-inside-avoid">
+                <span className="text-[10px] font-bold uppercase tracking-widest text-on-surface-variant block mb-1">
+                  Protocolo de Orientações
+                </span>
+                <h1 className="text-base sm:text-lg font-extrabold text-on-surface leading-snug break-words">
+                  {tituloProtocolo}
+                </h1>
+              </div>
+
               {/* Identificação do Paciente */}
-              <div className="flex items-center justify-between p-4 sm:p-5 rounded-2xl border border-slate-200/80 bg-slate-50/50 w-full mb-6 print-avoid-break break-inside-avoid">
+              <div className="flex items-center justify-between p-4 sm:p-5 rounded-md-2xl border border-outline-variant bg-surface-container-low w-full mb-6 print-avoid-break break-inside-avoid">
                 <div>
-                  <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block mb-1">
+                  <span className="text-[11px] font-semibold text-on-surface-variant uppercase tracking-wider block mb-1">
                     PACIENTE
                   </span>
-                  <span className="text-base font-bold text-slate-900">
+                  <span className="text-base font-bold text-on-surface">
                     {pacienteNome}
                   </span>
                 </div>
                 <div className="text-right">
-                  <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block mb-1">
+                  <span className="text-[11px] font-semibold text-on-surface-variant uppercase tracking-wider block mb-1">
                     CPF
                   </span>
-                  <span className="text-base font-bold text-slate-900">
+                  <span className="text-base font-bold text-on-surface">
                     {formatCPF(pacienteCpf)}
                   </span>
                 </div>
@@ -304,10 +350,10 @@ export function PrintHomeCareModal({
 
               {/* 3. Caixa de Alerta: ATENÇÃO CRÍTICA (Configurável) */}
               {ficha.incluir_atencao_critica !== false && Boolean(ficha.atencao_critica_texto?.trim()) && (
-                <div className="rounded-2xl bg-amber-50 border border-amber-200/80 p-3.5 mb-5 flex items-start gap-3 print-avoid-break break-inside-avoid">
-                  <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
-                  <div className="text-xs text-amber-900 leading-relaxed">
-                    <span className="font-bold uppercase tracking-wider block mb-0.5 text-amber-800">
+                <div className="rounded-md-2xl bg-warning-container/60 border border-warning/30 p-3.5 mb-5 flex items-start gap-3 print-avoid-break break-inside-avoid">
+                  <AlertTriangle className="w-5 h-5 text-warning shrink-0 mt-0.5" />
+                  <div className="text-xs text-on-warning-container leading-relaxed">
+                    <span className="font-bold uppercase tracking-wider block mb-0.5 text-on-warning-container">
                       {ficha.atencao_critica_titulo || "ATENÇÃO CRÍTICA — CUIDADOS"}
                     </span>
                     {ficha.atencao_critica_texto}
@@ -317,12 +363,12 @@ export function PrintHomeCareModal({
 
               {/* 4. Bloco: CUIDADOS (Tópicos numerados) */}
               <div className="mb-6 space-y-3">
-                <div className="border-b-2 border-teal-700/80 pb-1.5 flex items-center justify-between section-title">
-                  <h3 className="text-xs font-black text-teal-950 uppercase tracking-widest flex items-center gap-2">
-                    <span className="w-2 h-2 rounded-full bg-teal-600 inline-block" />
+                <div className="border-b-2 border-primary pb-1.5 flex items-center justify-between section-title">
+                  <h3 className="text-xs font-black text-on-surface uppercase tracking-widest flex items-center gap-2">
+                    <span className="w-2 h-2 rounded-md-full bg-primary inline-block" />
                     CUIDADOS DIÁRIOS FUNDAMENTAIS
                   </h3>
-                  <span className="text-[10px] font-semibold text-slate-500">
+                  <span className="text-[10px] font-semibold text-on-surface-variant">
                     {ficha.cuidados.length} {ficha.cuidados.length === 1 ? "tópico" : "tópicos"}
                   </span>
                 </div>
@@ -330,14 +376,14 @@ export function PrintHomeCareModal({
                 <div className="space-y-3 pt-1">
                   {ficha.cuidados.map((cuidado, idx) => (
                     <div key={idx} className="flex items-start gap-3 text-xs print-avoid-break break-inside-avoid">
-                      <div className="w-6 h-6 rounded-lg bg-teal-100 text-teal-800 font-bold flex items-center justify-center shrink-0 mt-0.5 text-[11px]">
+                      <div className="w-6 h-6 rounded-md-sm bg-primary-container text-on-primary-container font-bold flex items-center justify-center shrink-0 mt-0.5 text-[11px]">
                         {idx + 1}
                       </div>
                       <div className="flex-1">
-                        <h4 className="font-bold text-slate-900 text-xs mb-0.5">
+                        <h4 className="font-bold text-on-surface text-xs mb-0.5">
                           {cuidado.titulo}
                         </h4>
-                        <p className="text-slate-700 leading-relaxed whitespace-pre-line">
+                        <p className="text-on-surface-variant leading-relaxed whitespace-pre-line">
                           {cuidado.texto}
                         </p>
                       </div>
@@ -349,47 +395,47 @@ export function PrintHomeCareModal({
               {/* 5. Bloco: CRONOGRAMA DE TRATAMENTO */}
               {ficha.cronograma && ficha.cronograma.length > 0 && (
                 <div className="mb-6 space-y-3">
-                  <div className="border-b-2 border-teal-700/80 pb-1.5 flex items-center justify-between section-title">
-                    <h3 className="text-xs font-black text-teal-950 uppercase tracking-widest flex items-center gap-2">
-                      <span className="w-2 h-2 rounded-full bg-teal-600 inline-block" />
+                  <div className="border-b-2 border-primary pb-1.5 flex items-center justify-between section-title">
+                    <h3 className="text-xs font-black text-on-surface uppercase tracking-widest flex items-center gap-2">
+                      <span className="w-2 h-2 rounded-md-full bg-primary inline-block" />
                       CRONOGRAMA DE TRATAMENTO
                     </h3>
-                    <span className="text-[10px] font-semibold text-slate-500">
+                    <span className="text-[10px] font-semibold text-on-surface-variant">
                       Fases sequenciais
                     </span>
                   </div>
 
-                  <div className="overflow-hidden rounded-xl border border-slate-200 print-avoid-break break-inside-avoid">
+                  <div className="overflow-hidden rounded-md-md border border-outline-variant print-avoid-break break-inside-avoid">
                     <table className="w-full text-left border-collapse text-xs">
                       <thead>
-                        <tr className="bg-slate-100 text-slate-700 border-b border-slate-200 font-bold uppercase text-[10px]">
+                        <tr className="bg-surface-container text-on-surface-variant border-b border-outline-variant font-bold uppercase text-[10px]">
                           <th className="py-2.5 px-3 w-[22%]">Período</th>
                           <th className="py-2.5 px-3 w-[43%]">Produto & Frequência</th>
                           <th className="py-2.5 px-3 w-[35%]">Objetivo Clínico</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-200">
+                      <tbody className="divide-y divide-outline-variant">
                         {ficha.cronograma.map((item, idx) => (
-                          <tr key={idx} className="hover:bg-slate-50/50">
-                            <td className="py-2.5 px-3 align-top font-bold text-teal-900">
+                          <tr key={idx} className="hover:bg-surface-container-low">
+                            <td className="py-2.5 px-3 align-top font-bold text-primary">
                               <div>
                                 DIAS {item.dia_inicio} AO {item.dia_fim}
                               </div>
                               {item.fase_titulo && (
-                                <div className="text-[10px] font-semibold text-slate-500 mt-0.5">
+                                <div className="text-[10px] font-semibold text-on-surface-variant mt-0.5">
                                   {item.fase_titulo}
                                 </div>
                               )}
                             </td>
                             <td className="py-2.5 px-3 align-top">
-                              <span className="font-bold text-slate-900 block">
+                              <span className="font-bold text-on-surface block">
                                 {item.nome_formula}
                               </span>
-                              <span className="text-slate-600 text-[11px] block mt-0.5 leading-relaxed">
+                              <span className="text-on-surface-variant text-[11px] block mt-0.5 leading-relaxed">
                                 {item.posologia}
                               </span>
                             </td>
-                            <td className="py-2.5 px-3 align-top text-slate-700 leading-relaxed text-[11px]">
+                            <td className="py-2.5 px-3 align-top text-on-surface-variant leading-relaxed text-[11px]">
                               {item.objetivo_clinico}
                             </td>
                           </tr>
@@ -403,24 +449,24 @@ export function PrintHomeCareModal({
               {/* 6. Bloco: RECOMENDAÇÕES COMPLEMENTARES IMPORTANTES (Se houver) */}
               {ficha.incluir_recomendacoes && ficha.recomendacoes && ficha.recomendacoes.length > 0 && (
                 <div className="mb-6 space-y-3">
-                  <div className="border-b-2 border-amber-600/80 pb-1.5 flex items-center justify-between section-title">
-                    <h3 className="text-xs font-black text-amber-950 uppercase tracking-widest flex items-center gap-2">
-                      <span className="w-2 h-2 rounded-full bg-amber-500 inline-block" />
+                  <div className="border-b-2 border-warning pb-1.5 flex items-center justify-between section-title">
+                    <h3 className="text-xs font-black text-on-surface uppercase tracking-widest flex items-center gap-2">
+                      <span className="w-2 h-2 rounded-md-full bg-warning inline-block" />
                       RECOMENDAÇÕES COMPLEMENTARES IMPORTANTES
                     </h3>
                   </div>
 
                   <div className="space-y-2.5 pt-1">
                     {ficha.recomendacoes.map((rec, idx) => (
-                      <div key={idx} className="flex items-start gap-3 text-xs bg-amber-50/40 p-2.5 rounded-xl border border-amber-200/50 print-avoid-break break-inside-avoid">
-                        <div className="w-5 h-5 rounded-md bg-amber-200 text-amber-900 font-bold flex items-center justify-center shrink-0 mt-0.5 text-[10px]">
+                      <div key={idx} className="flex items-start gap-3 text-xs bg-warning-container/35 p-2.5 rounded-md-md border border-warning/30 print-avoid-break break-inside-avoid">
+                        <div className="w-5 h-5 rounded-md-sm bg-warning-container text-on-warning-container font-bold flex items-center justify-center shrink-0 mt-0.5 text-[10px]">
                           {idx + 1}
                         </div>
                         <div className="flex-1">
-                          <h4 className="font-bold text-slate-900 text-xs mb-0.5">
+                          <h4 className="font-bold text-on-surface text-xs mb-0.5">
                             {rec.titulo}
                           </h4>
-                          <p className="text-slate-700 leading-relaxed whitespace-pre-line text-[11px]">
+                          <p className="text-on-surface-variant leading-relaxed whitespace-pre-line text-[11px]">
                             {rec.texto}
                           </p>
                         </div>
@@ -432,27 +478,27 @@ export function PrintHomeCareModal({
             </div>
 
             {/* 7. Rodapé Institucional com Chancela Criptográfica */}
-            <div className="mt-auto pt-6 border-t border-slate-200 space-y-3 print-footer print-avoid-break break-inside-avoid">
-              <div className="flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-600">
+            <div className="mt-auto pt-6 border-t border-outline-variant space-y-3 print-footer print-avoid-break break-inside-avoid">
+              <div className="flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-on-surface-variant">
                 <span className="font-medium">{formatDateToPortuguese(ficha.data_home_care)}</span>
-                <span className="text-[11px] font-semibold text-slate-700">
+                <span className="text-[11px] font-semibold text-on-surface">
                   Juliana Sena de Souza Vieira • COREN-BA 366.344
                 </span>
               </div>
 
               {/* Chancela de Assinatura Hash */}
-              <div className="p-2.5 rounded-xl border border-emerald-200 bg-emerald-50/60 flex items-center justify-between gap-2 text-[10px]">
-                <div className="flex items-center gap-1.5 text-emerald-800 font-semibold">
-                  <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+              <div className="p-2.5 rounded-md-md border border-success/30 bg-success-container/60 flex items-center justify-between gap-2 text-[10px]">
+                <div className="flex items-center gap-1.5 text-on-success-container font-semibold">
+                  <ShieldCheck className="w-4 h-4 text-success shrink-0" />
                   <span>Documento Clínico Assinado Digitalmente (Integridade Garantida via SHA-256)</span>
                 </div>
-                <div className="font-mono text-emerald-900 font-bold truncate max-w-[280px]">
+                <div className="font-mono text-on-success-container font-bold truncate max-w-[280px]">
                   Hash: {ficha.payload_hash || "AUTÊNTICO"}
                 </div>
               </div>
 
               {/* Rodapé de contato da clínica */}
-              <div className="text-center text-[9px] text-slate-400">
+              <div className="text-center text-[9px] text-on-surface-variant">
                 Juliana Sena de Souza Vieira • Estética Avançada e Laserterapia • Salvador - BA • Telefone: (71) 98661-2878
               </div>
             </div>
