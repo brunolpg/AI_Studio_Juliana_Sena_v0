@@ -354,8 +354,8 @@ export function PrintPropostaModal({
                 </div>
 
                 {/* Linha 3: Proposta & Data de Emissão */}
-                <div className="grid grid-cols-12 gap-3 print-avoid-break break-inside-avoid">
-                  <div className="col-span-9 rounded-lg overflow-hidden border border-slate-200 flex flex-col">
+                <div className="grid grid-cols-2 gap-3 print-avoid-break break-inside-avoid">
+                  <div className="rounded-lg overflow-hidden border border-slate-200 flex flex-col">
                     <div className="bg-[#004d40] text-white text-[10px] font-bold uppercase tracking-wider px-3 py-1.5">
                       PROPOSTA DE PLANEJAMENTO
                     </div>
@@ -364,12 +364,15 @@ export function PrintPropostaModal({
                     </div>
                   </div>
 
-                  <div className="col-span-3 rounded-lg overflow-hidden border border-slate-200 flex flex-col">
+                  <div className="rounded-lg overflow-hidden border border-slate-200 flex flex-col">
                     <div className="bg-[#004d40] text-white text-[10px] font-bold uppercase tracking-wider px-3 py-1.5">
                       DATA DE EMISSÃO
                     </div>
-                    <div className="bg-slate-50/90 text-slate-900 text-xs font-semibold px-3 py-2 flex-1 flex items-center">
+                    <div className="bg-slate-50/90 text-slate-900 text-xs font-semibold px-3 py-2 flex-1 flex items-center justify-between gap-2">
                       <span>{formatDateBR(proposta.created_at)}</span>
+                      <span className="text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded bg-white text-[#004d40] border border-[#004d40]/25">
+                        {statusLabel}
+                      </span>
                     </div>
                   </div>
                 </div>
@@ -389,7 +392,7 @@ export function PrintPropostaModal({
 
               {/* 2. Blocos das Opções de Protocolo (Estrutura de Orçamento Modular) */}
               {proposta.opcoes && proposta.opcoes.length > 0 && (
-                <div className="space-y-4 mb-5">
+                <div className="mb-5">
                   {proposta.opcoes.map((opcao, idx) => {
                     const subtotalOpcao = (opcao.procedimentos || []).reduce(
                       (acc, curr) => acc + (curr.total || 0),
@@ -399,10 +402,10 @@ export function PrintPropostaModal({
                     return (
                       <div
                         key={opcao.id || idx}
-                        className="border border-slate-200 rounded-lg p-3 space-y-2.5 bg-white print-avoid-break break-inside-avoid"
+                        className="print-avoid-break break-inside-avoid"
                       >
                         {/* Bloco Superior de Cabeçalho da Opção */}
-                        <div className="bg-[#004d40] text-white rounded-lg p-3.5">
+                        <div className="bg-[#004d40] text-white rounded-lg p-3.5 mb-2">
                           <h3 className="text-xs font-extrabold uppercase tracking-wider">
                             {opcao.titulo || `OPÇÃO #${idx + 1}`}
                           </h3>
@@ -411,18 +414,16 @@ export function PrintPropostaModal({
                               {opcao.descricao}
                             </p>
                           )}
+                          {opcao.beneficios && (
+                            <p className="text-[11px] text-teal-50/90 mt-1.5 pt-1.5 border-t border-white/15 leading-relaxed whitespace-pre-line">
+                              <span className="font-bold text-white">Benefícios:</span> {opcao.beneficios}
+                            </p>
+                          )}
                         </div>
-
-                        {/* Linha de Benefícios */}
-                        {opcao.beneficios && (
-                          <div className="bg-emerald-50/90 border border-emerald-200/80 text-emerald-950 rounded-md px-2.5 py-1.5 text-[11px] leading-relaxed whitespace-pre-line">
-                            <span className="font-bold text-[#004d40]">Benefícios:</span> {opcao.beneficios}
-                          </div>
-                        )}
 
                         {/* Tabela Itemizada de Procedimentos */}
                         {opcao.procedimentos && opcao.procedimentos.length > 0 && (
-                          <div className="rounded-lg overflow-hidden border border-slate-200 bg-slate-50/70">
+                          <div className="rounded-lg overflow-hidden border border-slate-200 bg-slate-50/70 mb-2">
                             <div className="bg-[#004d40] text-white text-[10px] font-bold uppercase tracking-wider px-3 py-2 grid grid-cols-12 items-center gap-2">
                               <div className="col-span-2">ITEM</div>
                               <div className="col-span-5">PROCEDIMENTO</div>
@@ -459,7 +460,7 @@ export function PrintPropostaModal({
                         )}
 
                         {/* Bloco de Totais & Condições de Investimento da Opção */}
-                        <div className="rounded-lg overflow-hidden border border-slate-200">
+                        <div className="rounded-lg overflow-hidden border border-slate-200 mb-5">
                           <div className="bg-[#004d40] text-white text-[10px] font-bold uppercase tracking-wider px-3 py-1.5">
                             INVESTIMENTO &amp; CONDIÇÕES DE PAGAMENTO
                           </div>
@@ -472,18 +473,16 @@ export function PrintPropostaModal({
                             </span>
                           </div>
                           {opcao.formas_pagamento && opcao.formas_pagamento.length > 0 ? (
-                            <div>
+                            <div className="divide-y divide-white/15">
                               {opcao.formas_pagamento.map((fp, fIdx) => {
-                                const isPrimary = fIdx === 0;
-                                const rowClass = isPrimary
-                                  ? "bg-[#2e7d6b] text-white px-3 py-2.5 flex justify-between items-center gap-2 font-bold text-xs"
-                                  : "bg-emerald-50 border-t border-emerald-200 text-emerald-950 px-3 py-2.5 flex justify-between items-center gap-2 font-bold text-xs";
-
                                 if (fp.tipo === "a_vista") {
                                   const desconto = fp.desconto || 0;
                                   const valorFinal = subtotalOpcao * (1 - desconto / 100);
                                   return (
-                                    <div key={fIdx} className={rowClass}>
+                                    <div
+                                      key={fIdx}
+                                      className="bg-[#004d40] text-white px-3 py-2.5 flex justify-between items-center gap-2 font-bold text-xs"
+                                    >
                                       <span>
                                         À VISTA{desconto > 0 ? ` (${desconto}% DE DESCONTO)` : ""}
                                       </span>
@@ -495,7 +494,10 @@ export function PrintPropostaModal({
                                 const parcelas = fp.num_parcelas || 1;
                                 const valorParcela = subtotalOpcao / parcelas;
                                 return (
-                                  <div key={fIdx} className={rowClass}>
+                                  <div
+                                    key={fIdx}
+                                    className="bg-[#004d40] text-white px-3 py-2.5 flex justify-between items-center gap-2 font-bold text-xs"
+                                  >
                                     <span>
                                       PARCELADO EM ATÉ {parcelas}X SEM JUROS ({parcelas}x de{" "}
                                       {formatCurrency(valorParcela)})
@@ -506,7 +508,7 @@ export function PrintPropostaModal({
                               })}
                             </div>
                           ) : (
-                            <div className="bg-[#2e7d6b] text-white px-3 py-2.5 flex justify-between items-center gap-2 font-bold text-xs">
+                            <div className="bg-[#004d40] text-white px-3 py-2.5 flex justify-between items-center gap-2 font-bold text-xs">
                               <span>INVESTIMENTO TOTAL</span>
                               <span className="shrink-0">{formatCurrency(subtotalOpcao)}</span>
                             </div>
