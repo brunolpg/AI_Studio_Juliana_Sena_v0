@@ -2304,20 +2304,27 @@ export async function generatePropostaPdf(input: PropostaPdfInput): Promise<File
   });
 
   const DARK_HEADER = PALETTE.popDeep; // #004d40 -> rgb(0, 0.302, 0.251)
+  const MID_GREEN = rgb(0.18, 0.49, 0.42); // #2e7d6b
+  const LIGHT_GREEN_BG = rgb(0.92, 0.97, 0.95);
   const BODY_BG = rgb(0.97, 0.98, 0.99);
-  const DARK_DIVIDER = rgb(0.14, 0.44, 0.39);
   const CARD_RADIUS = 6;
   const HEADER_BAR_H = 19;
 
-  const drawBottomDarkRow = (x: number, y: number, w: number, h: number) => {
-    doc.drawRect({ x, y, w, h, r: CARD_RADIUS, color: DARK_HEADER });
+  const drawBottomRoundedRow = (
+    x: number,
+    y: number,
+    w: number,
+    h: number,
+    color: ReturnType<typeof rgb>
+  ) => {
+    doc.drawRect({ x, y, w, h, r: CARD_RADIUS, color });
     const overlap = Math.min(CARD_RADIUS, h);
     doc.page.drawRectangle({
       x,
       y: y + h - overlap,
       width: w,
       height: overlap,
-      color: DARK_HEADER,
+      color,
     });
   };
 
@@ -2372,23 +2379,22 @@ export async function generatePropostaPdf(input: PropostaPdfInput): Promise<File
   doc.drawRect({ x: MARGIN, y: profTop - profCardH, w: CONTENT_W, h: profCardH, r: CARD_RADIUS, borderColor: PALETTE.slate200, borderWidth: 0.7 });
   doc.y = profTop - profCardH - 8;
 
-  // Linha 3: 2 colunas — Proposta de Planejamento | Data de Emissão
+  // Linha 3: Grid assimétrico 75% Proposta de Planejamento | 25% Data de Emissão (sem badge de status)
   const colGap = 10;
-  const halfW = (CONTENT_W - colGap) / 2;
-  const propTitleLines = wrapText(proposta.titulo || "Proposta Clínica", halfW - 20, doc.bold, 9);
-  const statusLabel = (proposta.status || "Ativo").toUpperCase();
-  const statusBadgeW = doc.bold.widthOfTextAtSize(sanitizeText(doc.bold, statusLabel), 6.8) + 12;
+  const propColW = (CONTENT_W - colGap) * 0.75;
+  const dateColW = CONTENT_W - colGap - propColW;
+  const propTitleLines = wrapText(proposta.titulo || "Proposta Clínica", propColW - 20, doc.bold, 9);
   const dateStr = formatDateBRSaoPaulo(proposta.created_at);
   const row3BodyH = Math.max(24, propTitleLines.length * 12.5 + 11);
   const row3CardH = HEADER_BAR_H + row3BodyH;
 
   doc.ensureGroup(row3CardH + 10);
   const row3Top = doc.y;
-  const rightColX = MARGIN + halfW + colGap;
+  const rightColX = MARGIN + propColW + colGap;
 
-  // Coluna 1
-  doc.drawRect({ x: MARGIN, y: row3Top - row3CardH, w: halfW, h: row3CardH, r: CARD_RADIUS, color: BODY_BG });
-  doc.drawTopRect({ x: MARGIN, y: row3Top - HEADER_BAR_H, w: halfW, h: HEADER_BAR_H, r: CARD_RADIUS, color: DARK_HEADER });
+  // Coluna 1 (75%)
+  doc.drawRect({ x: MARGIN, y: row3Top - row3CardH, w: propColW, h: row3CardH, r: CARD_RADIUS, color: BODY_BG });
+  doc.drawTopRect({ x: MARGIN, y: row3Top - HEADER_BAR_H, w: propColW, h: HEADER_BAR_H, r: CARD_RADIUS, color: DARK_HEADER });
   doc.text("PROPOSTA DE PLANEJAMENTO", MARGIN + 10, row3Top - 12.5, { font: doc.bold, size: 7.4, color: PALETTE.white });
   doc.lines(propTitleLines, MARGIN + 10, row3Top - HEADER_BAR_H - 6, {
     font: doc.bold,
@@ -2396,37 +2402,18 @@ export async function generatePropostaPdf(input: PropostaPdfInput): Promise<File
     color: PALETTE.slate900,
     leading: 12.5,
   });
-  doc.drawRect({ x: MARGIN, y: row3Top - row3CardH, w: halfW, h: row3CardH, r: CARD_RADIUS, borderColor: PALETTE.slate200, borderWidth: 0.7 });
+  doc.drawRect({ x: MARGIN, y: row3Top - row3CardH, w: propColW, h: row3CardH, r: CARD_RADIUS, borderColor: PALETTE.slate200, borderWidth: 0.7 });
 
-  // Coluna 2
-  doc.drawRect({ x: rightColX, y: row3Top - row3CardH, w: halfW, h: row3CardH, r: CARD_RADIUS, color: BODY_BG });
-  doc.drawTopRect({ x: rightColX, y: row3Top - HEADER_BAR_H, w: halfW, h: HEADER_BAR_H, r: CARD_RADIUS, color: DARK_HEADER });
+  // Coluna 2 (25%)
+  doc.drawRect({ x: rightColX, y: row3Top - row3CardH, w: dateColW, h: row3CardH, r: CARD_RADIUS, color: BODY_BG });
+  doc.drawTopRect({ x: rightColX, y: row3Top - HEADER_BAR_H, w: dateColW, h: HEADER_BAR_H, r: CARD_RADIUS, color: DARK_HEADER });
   doc.text("DATA DE EMISSÃO", rightColX + 10, row3Top - 12.5, { font: doc.bold, size: 7.4, color: PALETTE.white });
   doc.text(dateStr, rightColX + 10, row3Top - HEADER_BAR_H - 15, {
     font: doc.bold,
     size: 9,
     color: PALETTE.slate900,
   });
-  const badgeX = rightColX + halfW - 10 - statusBadgeW;
-  const badgeY = row3Top - HEADER_BAR_H - 18.5;
-  doc.drawRect({
-    x: badgeX,
-    y: badgeY,
-    w: statusBadgeW,
-    h: 13,
-    r: 3.5,
-    color: PALETTE.white,
-    borderColor: DARK_HEADER,
-    borderWidth: 0.5,
-  });
-  doc.text(statusLabel, badgeX, badgeY + 4, {
-    font: doc.bold,
-    size: 6.8,
-    color: DARK_HEADER,
-    align: "center",
-    width: statusBadgeW,
-  });
-  doc.drawRect({ x: rightColX, y: row3Top - row3CardH, w: halfW, h: row3CardH, r: CARD_RADIUS, borderColor: PALETTE.slate200, borderWidth: 0.7 });
+  doc.drawRect({ x: rightColX, y: row3Top - row3CardH, w: dateColW, h: row3CardH, r: CARD_RADIUS, borderColor: PALETTE.slate200, borderWidth: 0.7 });
   doc.y = row3Top - row3CardH - 8;
 
   // Bloco de Objetivo Clínico & Terapêutico
@@ -2456,13 +2443,17 @@ export async function generatePropostaPdf(input: PropostaPdfInput): Promise<File
     doc.y -= 4;
   }
 
-  // 2. Blocos das Opções de Protocolo (Estrutura de Orçamento Modular)
+  // 2. Blocos das Opções de Protocolo (Agrupamento Unificado por Opção)
   const opcoes = proposta.opcoes || [];
   if (opcoes.length > 0) {
-    const colItemW = CONTENT_W * 0.13;
-    const colProcW = CONTENT_W * 0.47;
-    const colSessW = CONTENT_W * 0.15;
-    const colValW = CONTENT_W * 0.25;
+    const OPT_PAD = 9;
+    const OPT_GAP = 7;
+    const INNER_X = MARGIN + OPT_PAD;
+    const INNER_W = CONTENT_W - OPT_PAD * 2;
+    const colItemW = INNER_W * 0.13;
+    const colProcW = INNER_W * 0.47;
+    const colSessW = INNER_W * 0.15;
+    const colValW = INNER_W * 0.25;
     const tableHeaderH = 20;
 
     for (let idx = 0; idx < opcoes.length; idx++) {
@@ -2470,22 +2461,23 @@ export async function generatePropostaPdf(input: PropostaPdfInput): Promise<File
       const subtotalOpcao = (opcao.procedimentos || []).reduce((acc, p) => acc + (p.total || 0), 0);
 
       // A) Cabeçalho escuro sólido da Opção
-      const opTitleLines = wrapText((opcao.titulo || `OPÇÃO #${idx + 1}`).toUpperCase(), CONTENT_W - 22, doc.bold, 9.2);
+      const opTitleLines = wrapText((opcao.titulo || `OPÇÃO #${idx + 1}`).toUpperCase(), INNER_W - 22, doc.bold, 9.2);
       const opDescLines = opcao.descricao?.trim()
-        ? wrapText(opcao.descricao.trim(), CONTENT_W - 22, doc.regular, 8)
+        ? wrapText(opcao.descricao.trim(), INNER_W - 22, doc.regular, 8)
         : [];
-      const opBenLines = opcao.beneficios?.trim()
-        ? wrapText(`Benefícios: ${opcao.beneficios.trim()}`, CONTENT_W - 22, doc.regular, 7.8)
-        : [];
-
       const opHeaderH =
         10 +
         opTitleLines.length * 12.5 +
         (opDescLines.length > 0 ? 4 + opDescLines.length * 11 : 0) +
-        (opBenLines.length > 0 ? 8 + opBenLines.length * 10.8 : 0) +
         9;
 
-      // B) Tabela itemizada de procedimentos
+      // B) Caixa verde clara de Benefícios
+      const opBenLines = opcao.beneficios?.trim()
+        ? wrapText(`Benefícios: ${opcao.beneficios.trim()}`, INNER_W - 18, doc.regular, 8)
+        : [];
+      const benBoxH = opBenLines.length > 0 ? opBenLines.length * 11.2 + 12 : 0;
+
+      // C) Tabela itemizada de procedimentos
       const preparedProcs = (opcao.procedimentos || []).map((p, pIdx) => {
         const nameLines = wrapText((p.nome_procedimento || "").toUpperCase(), colProcW - 12, doc.bold, 8.3);
         const unitLabel = `Valor unitário: ${formatCurrencyBR(p.valor_sessao)} / sessão`;
@@ -2501,9 +2493,9 @@ export async function generatePropostaPdf(input: PropostaPdfInput): Promise<File
       });
       const procTableH = preparedProcs.length > 0 ? tableHeaderH + preparedProcs.reduce((a, r) => a + r.rowH, 0) : 0;
 
-      // C) Bloco de Investimento & Condições de Pagamento
+      // D) Bloco de Investimento & Condições de Pagamento
       const payRows: Array<{ labelLines: string[]; value: string; h: number }> = [];
-      const payLabelMaxW = CONTENT_W - 20 - 92;
+      const payLabelMaxW = INNER_W - 20 - 92;
       if (opcao.formas_pagamento && opcao.formas_pagamento.length > 0) {
         opcao.formas_pagamento.forEach((fp) => {
           if (fp.tipo === "a_vista") {
@@ -2538,22 +2530,44 @@ export async function generatePropostaPdf(input: PropostaPdfInput): Promise<File
 
       const subtotalRowH = 22;
       const investBlockH = HEADER_BAR_H + subtotalRowH + payRows.reduce((a, r) => a + r.h, 0);
-      const fullOptionH =
-        opHeaderH + (procTableH > 0 ? 6 + procTableH : 0) + 6 + investBlockH;
+      const innerContentH =
+        opHeaderH +
+        (benBoxH > 0 ? OPT_GAP + benBoxH : 0) +
+        (procTableH > 0 ? OPT_GAP + procTableH : 0) +
+        OPT_GAP +
+        investBlockH;
+      const fullOptionCardH = OPT_PAD * 2 + innerContentH;
+      const fitsSinglePage = fullOptionCardH <= MAX_USABLE_H;
 
-      // Tenta manter toda a opção indivisível; se for maior que uma página, mantém cabeçalho + 1º item juntos
-      if (fullOptionH <= MAX_USABLE_H) {
-        doc.ensureGroup(fullOptionH + 14);
+      if (fitsSinglePage) {
+        doc.ensureGroup(fullOptionCardH + 12);
+        const cardTop = doc.y;
+        doc.drawRect({
+          x: MARGIN,
+          y: cardTop - fullOptionCardH,
+          w: CONTENT_W,
+          h: fullOptionCardH,
+          r: CARD_RADIUS,
+          color: PALETTE.white,
+          borderColor: PALETTE.slate200,
+          borderWidth: 0.8,
+        });
+        doc.y = cardTop - OPT_PAD;
       } else {
-        const minHeadH = opHeaderH + (preparedProcs.length > 0 ? 6 + tableHeaderH + preparedProcs[0].rowH : 0) + 10;
+        const minHeadH =
+          OPT_PAD +
+          opHeaderH +
+          (benBoxH > 0 ? OPT_GAP + benBoxH : 0) +
+          (preparedProcs.length > 0 ? OPT_GAP + tableHeaderH + preparedProcs[0].rowH : 0) +
+          10;
         doc.ensureGroup(minHeadH);
       }
 
       // Desenha A) Cabeçalho escuro sólido da Opção
       const hTop = doc.y;
-      doc.drawRect({ x: MARGIN, y: hTop - opHeaderH, w: CONTENT_W, h: opHeaderH, r: CARD_RADIUS, color: DARK_HEADER });
+      doc.drawRect({ x: INNER_X, y: hTop - opHeaderH, w: INNER_W, h: opHeaderH, r: CARD_RADIUS, color: DARK_HEADER });
       let hCursor = hTop - 10;
-      hCursor -= doc.lines(opTitleLines, MARGIN + 11, hCursor, {
+      hCursor -= doc.lines(opTitleLines, INNER_X + 11, hCursor, {
         font: doc.bold,
         size: 9.2,
         color: PALETTE.white,
@@ -2561,50 +2575,56 @@ export async function generatePropostaPdf(input: PropostaPdfInput): Promise<File
       });
       if (opDescLines.length > 0) {
         hCursor -= 4;
-        hCursor -= doc.lines(opDescLines, MARGIN + 11, hCursor, {
+        doc.lines(opDescLines, INNER_X + 11, hCursor, {
           font: doc.regular,
           size: 8,
           color: PALETTE.teal50,
           leading: 11,
         });
       }
-      if (opBenLines.length > 0) {
-        hCursor -= 4;
-        doc.page.drawLine({
-          start: { x: MARGIN + 11, y: hCursor },
-          end: { x: PAGE_W - MARGIN - 11, y: hCursor },
-          thickness: 0.5,
-          color: DARK_DIVIDER,
-        });
-        hCursor -= 4;
-        doc.lines(opBenLines, MARGIN + 11, hCursor, {
-          font: doc.regular,
-          size: 7.8,
-          color: PALETTE.teal100,
-          leading: 10.8,
-        });
-      }
-      doc.y = hTop - opHeaderH - 6;
+      doc.y = hTop - opHeaderH - OPT_GAP;
 
-      // Desenha B) Tabela itemizada de procedimentos (com suporte a paginação em chunks)
+      // Desenha B) Caixa verde clara suave de Benefícios
+      if (benBoxH > 0) {
+        const bTop = doc.y;
+        doc.drawRect({
+          x: INNER_X,
+          y: bTop - benBoxH,
+          w: INNER_W,
+          h: benBoxH,
+          r: 5,
+          color: LIGHT_GREEN_BG,
+          borderColor: PALETTE.emerald200,
+          borderWidth: 0.7,
+        });
+        doc.lines(opBenLines, INNER_X + 9, bTop - 6, {
+          font: doc.regular,
+          size: 8,
+          color: PALETTE.emerald900,
+          leading: 11.2,
+        });
+        doc.y = bTop - benBoxH - OPT_GAP;
+      }
+
+      // Desenha C) Tabela itemizada de procedimentos
       if (preparedProcs.length > 0) {
         const drawProcChunk = (rows: typeof preparedProcs) => {
           const top = doc.y;
           const chunkH = tableHeaderH + rows.reduce((a, r) => a + r.rowH, 0);
 
-          doc.drawRect({ x: MARGIN, y: top - chunkH, w: CONTENT_W, h: chunkH, r: CARD_RADIUS, color: BODY_BG });
-          doc.drawTopRect({ x: MARGIN, y: top - tableHeaderH, w: CONTENT_W, h: tableHeaderH, r: CARD_RADIUS, color: DARK_HEADER });
+          doc.drawRect({ x: INNER_X, y: top - chunkH, w: INNER_W, h: chunkH, r: CARD_RADIUS, color: BODY_BG });
+          doc.drawTopRect({ x: INNER_X, y: top - tableHeaderH, w: INNER_W, h: tableHeaderH, r: CARD_RADIUS, color: DARK_HEADER });
 
-          doc.text("ITEM", MARGIN + 10, top - 13, { font: doc.bold, size: 7.4, color: PALETTE.white });
-          doc.text("PROCEDIMENTO", MARGIN + colItemW + 4, top - 13, { font: doc.bold, size: 7.4, color: PALETTE.white });
-          doc.text("SESSÕES", MARGIN + colItemW + colProcW, top - 13, {
+          doc.text("ITEM", INNER_X + 10, top - 13, { font: doc.bold, size: 7.4, color: PALETTE.white });
+          doc.text("PROCEDIMENTO", INNER_X + colItemW + 4, top - 13, { font: doc.bold, size: 7.4, color: PALETTE.white });
+          doc.text("SESSÕES", INNER_X + colItemW + colProcW, top - 13, {
             font: doc.bold,
             size: 7.4,
             color: PALETTE.white,
             align: "center",
             width: colSessW,
           });
-          doc.text("VALOR", MARGIN + colItemW + colProcW + colSessW, top - 13, {
+          doc.text("VALOR", INNER_X + colItemW + colProcW + colSessW, top - 13, {
             font: doc.bold,
             size: 7.4,
             color: PALETTE.white,
@@ -2616,40 +2636,40 @@ export async function generatePropostaPdf(input: PropostaPdfInput): Promise<File
           rows.forEach((p, rIdx) => {
             if (rIdx > 0) {
               doc.page.drawLine({
-                start: { x: MARGIN, y: rowTop },
-                end: { x: PAGE_W - MARGIN, y: rowTop },
+                start: { x: INNER_X, y: rowTop },
+                end: { x: INNER_X + INNER_W, y: rowTop },
                 thickness: 0.5,
                 color: PALETTE.slate200,
               });
             }
 
             const textStart = rowTop - 7;
-            doc.text(p.code, MARGIN + 10, textStart - 8.5, {
+            doc.text(p.code, INNER_X + 10, textStart - 8.5, {
               font: doc.mono,
               size: 8,
               color: PALETTE.slate600,
             });
             const afterName =
               textStart -
-              doc.lines(p.nameLines, MARGIN + colItemW + 4, textStart, {
+              doc.lines(p.nameLines, INNER_X + colItemW + 4, textStart, {
                 font: doc.bold,
                 size: 8.3,
                 color: PALETTE.slate900,
                 leading: 11,
               });
-            doc.text(p.unitLabel, MARGIN + colItemW + 4, afterName - 8, {
+            doc.text(p.unitLabel, INNER_X + colItemW + 4, afterName - 8, {
               font: doc.regular,
               size: 7.2,
               color: PALETTE.slate500,
             });
-            doc.text(p.sessoes, MARGIN + colItemW + colProcW, textStart - 9, {
+            doc.text(p.sessoes, INNER_X + colItemW + colProcW, textStart - 9, {
               font: doc.bold,
               size: 8.3,
               color: PALETTE.slate700,
               align: "center",
               width: colSessW,
             });
-            doc.text(p.totalStr, MARGIN + colItemW + colProcW + colSessW, textStart - 9, {
+            doc.text(p.totalStr, INNER_X + colItemW + colProcW + colSessW, textStart - 9, {
               font: doc.bold,
               size: 8.6,
               color: PALETTE.slate900,
@@ -2660,14 +2680,14 @@ export async function generatePropostaPdf(input: PropostaPdfInput): Promise<File
             rowTop -= p.rowH;
           });
 
-          doc.drawRect({ x: MARGIN, y: top - chunkH, w: CONTENT_W, h: chunkH, r: CARD_RADIUS, borderColor: PALETTE.slate200, borderWidth: 0.7 });
-          doc.y = top - chunkH - 6;
+          doc.drawRect({ x: INNER_X, y: top - chunkH, w: INNER_W, h: chunkH, r: CARD_RADIUS, borderColor: PALETTE.slate200, borderWidth: 0.7 });
+          doc.y = top - chunkH - OPT_GAP;
         };
 
         let chunk: typeof preparedProcs = [];
         let chunkH = tableHeaderH;
         for (const r of preparedProcs) {
-          if (chunk.length > 0 && doc.y - (chunkH + r.rowH) < MARGIN + FOOTER_RESERVED) {
+          if (!fitsSinglePage && chunk.length > 0 && doc.y - (chunkH + r.rowH) < MARGIN + FOOTER_RESERVED) {
             drawProcChunk(chunk);
             doc.addPage();
             chunk = [];
@@ -2679,80 +2699,86 @@ export async function generatePropostaPdf(input: PropostaPdfInput): Promise<File
         if (chunk.length > 0) drawProcChunk(chunk);
       }
 
-      // Desenha C) Bloco de Totais & Condições de Investimento da Opção
-      doc.ensureGroup(investBlockH + 14);
+      // Desenha D) Bloco de Totais & Condições de Investimento da Opção
+      if (!fitsSinglePage) {
+        doc.ensureGroup(investBlockH + 14);
+      }
       const invTop = doc.y;
-      doc.drawRect({ x: MARGIN, y: invTop - investBlockH, w: CONTENT_W, h: investBlockH, r: CARD_RADIUS, color: BODY_BG });
-      doc.drawTopRect({ x: MARGIN, y: invTop - HEADER_BAR_H, w: CONTENT_W, h: HEADER_BAR_H, r: CARD_RADIUS, color: DARK_HEADER });
-      doc.text("INVESTIMENTO & CONDIÇÕES DE PAGAMENTO", MARGIN + 10, invTop - 12.5, {
+      doc.drawRect({ x: INNER_X, y: invTop - investBlockH, w: INNER_W, h: investBlockH, r: CARD_RADIUS, color: BODY_BG });
+      doc.drawTopRect({ x: INNER_X, y: invTop - HEADER_BAR_H, w: INNER_W, h: HEADER_BAR_H, r: CARD_RADIUS, color: DARK_HEADER });
+      doc.text("INVESTIMENTO & CONDIÇÕES DE PAGAMENTO", INNER_X + 10, invTop - 12.5, {
         font: doc.bold,
         size: 7.4,
         color: PALETTE.white,
       });
 
       const subTop = invTop - HEADER_BAR_H;
-      doc.text("SUBTOTAL DOS PROCEDIMENTOS", MARGIN + 10, subTop - 14, {
+      doc.text("SUBTOTAL DOS PROCEDIMENTOS", INNER_X + 10, subTop - 14, {
         font: doc.bold,
         size: 7.8,
         color: PALETTE.slate700,
       });
-      doc.text(formatCurrencyBR(subtotalOpcao), MARGIN, subTop - 14, {
+      doc.text(formatCurrencyBR(subtotalOpcao), INNER_X, subTop - 14, {
         font: doc.bold,
         size: 8.6,
         color: PALETTE.slate900,
         align: "right",
-        width: CONTENT_W - 10,
+        width: INNER_W - 10,
       });
 
       let payTop = subTop - subtotalRowH;
       payRows.forEach((pr, prIdx) => {
+        const isPrimary = prIdx === 0;
         const isLast = prIdx === payRows.length - 1;
+        const rowBg = isPrimary ? MID_GREEN : LIGHT_GREEN_BG;
+        const rowText = isPrimary ? PALETTE.white : PALETTE.emerald900;
+
         if (isLast) {
-          drawBottomDarkRow(MARGIN, payTop - pr.h, CONTENT_W, pr.h);
+          drawBottomRoundedRow(INNER_X, payTop - pr.h, INNER_W, pr.h, rowBg);
         } else {
           doc.page.drawRectangle({
-            x: MARGIN,
+            x: INNER_X,
             y: payTop - pr.h,
-            width: CONTENT_W,
+            width: INNER_W,
             height: pr.h,
-            color: DARK_HEADER,
+            color: rowBg,
           });
         }
         if (prIdx > 0) {
           doc.page.drawLine({
-            start: { x: MARGIN, y: payTop },
-            end: { x: PAGE_W - MARGIN, y: payTop },
-            thickness: 0.5,
-            color: DARK_DIVIDER,
+            start: { x: INNER_X, y: payTop },
+            end: { x: INNER_X + INNER_W, y: payTop },
+            thickness: 0.6,
+            color: PALETTE.emerald200,
           });
         }
 
-        doc.lines(pr.labelLines, MARGIN + 10, payTop - 6.5, {
+        doc.lines(pr.labelLines, INNER_X + 10, payTop - 6.5, {
           font: doc.bold,
           size: 8.4,
-          color: PALETTE.white,
+          color: rowText,
           leading: 11.5,
         });
-        doc.text(pr.value, MARGIN, payTop - 15, {
+        doc.text(pr.value, INNER_X, payTop - 15, {
           font: doc.bold,
           size: 8.8,
-          color: PALETTE.white,
+          color: rowText,
           align: "right",
-          width: CONTENT_W - 10,
+          width: INNER_W - 10,
         });
         payTop -= pr.h;
       });
 
       doc.drawRect({
-        x: MARGIN,
+        x: INNER_X,
         y: invTop - investBlockH,
-        w: CONTENT_W,
+        w: INNER_W,
         h: investBlockH,
         r: CARD_RADIUS,
         borderColor: PALETTE.slate200,
         borderWidth: 0.7,
       });
-      doc.y = invTop - investBlockH - 14;
+      doc.y = invTop - investBlockH - (fitsSinglePage ? OPT_PAD + 12 : 14);
     }
   }
 
