@@ -23,6 +23,17 @@ const nextConfig: NextConfig = {
     ],
   },
   distDir: process.env.NODE_ENV === 'development' ? '.next-dev' : '.next',
+  serverExternalPackages: [
+    'googleapis',
+    'pg',
+    'pdf-lib',
+    '@pdf-lib/fontkit',
+    'bcryptjs',
+  ],
+  experimental: {
+    webpackMemoryOptimizations: true,
+    optimizePackageImports: ['lucide-react', 'motion'],
+  },
   transpilePackages: ['motion'],
   async headers() {
     return [

@@ -422,6 +422,12 @@ export async function addClinicalEvolutionAction(
     const assinadoEmServer = new Date().toISOString();
     const prescricoesIds = input.prescricoes_ids || [];
     const homeCareFichaId = input.home_care_ficha_id || null;
+    const sanitizedExamesAnexos = Array.isArray(input.exames_anexos)
+      ? input.exames_anexos
+          .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+          .map((item) => item.trim())
+          .filter((item) => !item.includes("supabase-storage-fallback.local"))
+      : [];
 
     const rawPayloadToSign = {
       paciente_id: clientId,
@@ -443,7 +449,7 @@ export async function addClinicalEvolutionAction(
             imc: calculatedImc,
           }
         : null,
-      exames_anexos: input.exames_anexos || [],
+      exames_anexos: sanitizedExamesAnexos,
       fotos_paciente: isAdminRole ? [] : (input.fotos_paciente || []),
       profissional: input.profissional || "Dra. Juliana Sena",
       especialidade: input.especialidade || "Clínica Geral",
@@ -523,6 +529,12 @@ export async function addClinicalEvolutionAction(
           if (insertedRecord.created_at) {
             newEvolution.created_at = insertedRecord.created_at;
           }
+          if (Array.isArray(insertedRecord.exames_anexos)) {
+            newEvolution.exames_anexos = insertedRecord.exames_anexos;
+          }
+          if (Array.isArray(insertedRecord.fotos_paciente)) {
+            newEvolution.fotos_paciente = isAdminRole ? [] : insertedRecord.fotos_paciente;
+          }
         } else if (insertErr) {
           console.error("Erro ao salvar evolução clínica na tabela evolucoes_clinicas:", insertErr.message);
           // Fallback de salvamento
@@ -556,6 +568,12 @@ export async function addClinicalEvolutionAction(
             newEvolution.id = fallbackRecord.id;
             if (fallbackRecord.created_at) {
               newEvolution.created_at = fallbackRecord.created_at;
+            }
+            if (Array.isArray(fallbackRecord.exames_anexos)) {
+              newEvolution.exames_anexos = fallbackRecord.exames_anexos;
+            }
+            if (Array.isArray(fallbackRecord.fotos_paciente)) {
+              newEvolution.fotos_paciente = isAdminRole ? [] : fallbackRecord.fotos_paciente;
             }
           }
 

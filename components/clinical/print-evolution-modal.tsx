@@ -19,8 +19,14 @@ import {
   Pill,
   FileHeart,
   Loader2,
+  ExternalLink,
 } from "lucide-react";
 import type { ClinicalEvolution, PrescriptionItem } from "@/types/clinical-record";
+import {
+  buildExamViewerHref,
+  extractFileNameFromUrl,
+  isInvalidStorageUrl,
+} from "./evolution-photos-modal";
 import type { HomeCareFichaCompleta } from "@/types/home-care";
 import type { Client } from "@/types/client";
 import {
@@ -239,6 +245,51 @@ export function PrintEvolutionModal({
                   <span className="text-[11px] font-mono text-emerald-600 dark:text-emerald-400 break-all block mt-0.5">
                     SHA-256: {evolution.payload_hash.substring(0, 16)}...
                   </span>
+                </div>
+              )}
+              {Array.isArray(evolution.exames_anexos) && evolution.exames_anexos.length > 0 && (
+                <div className="space-y-1.5 pt-2 border-t border-outline-variant/60">
+                  <span className="text-[10px] font-bold text-on-surface-variant block uppercase">
+                    Exames & Laudos Anexados ({evolution.exames_anexos.length})
+                  </span>
+                  <div className="space-y-1.5">
+                    {evolution.exames_anexos.map((examUrl, idx) => {
+                      const fileName = extractFileNameFromUrl(examUrl, idx);
+                      const isInvalid = isInvalidStorageUrl(examUrl);
+                      const viewerHref = isInvalid
+                        ? ""
+                        : buildExamViewerHref(examUrl, client?.id || evolution.client_id);
+
+                      if (!viewerHref) {
+                        return (
+                          <div
+                            key={`${examUrl}-${idx}`}
+                            className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-md-sm bg-warning-container text-on-warning-container text-[11px] font-medium"
+                          >
+                            <FileText className="w-3.5 h-3.5 shrink-0" />
+                            <span className="truncate">{fileName} (indisponível)</span>
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <a
+                          key={`${examUrl}-${idx}`}
+                          href={viewerHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md-sm bg-surface-container hover:bg-primary-container/60 border border-outline-variant text-on-surface hover:text-on-primary-container text-[11px] font-semibold transition-colors"
+                          title={`Abrir ${fileName}`}
+                        >
+                          <span className="flex items-center gap-1.5 min-w-0">
+                            <FileText className="w-3.5 h-3.5 text-primary shrink-0" />
+                            <span className="truncate">{fileName}</span>
+                          </span>
+                          <ExternalLink className="w-3 h-3 shrink-0 text-on-surface-variant" />
+                        </a>
+                      );
+                    })}
+                  </div>
                 </div>
               )}
             </div>
@@ -594,6 +645,45 @@ export function PrintEvolutionModal({
                         </div>
                       </div>
                     )}
+                  </div>
+                </div>
+              )}
+
+              {/* 5.1 Exames & Laudos Anexados */}
+              {Array.isArray(evolution.exames_anexos) && evolution.exames_anexos.length > 0 && (
+                <div className="border-t border-slate-200 pt-3.5 mt-4 space-y-2 print-avoid-break break-inside-avoid">
+                  <h4 className="text-[10px] font-bold text-slate-400 uppercase tracking-widest">
+                    Exames & Laudos Anexados ({evolution.exames_anexos.length})
+                  </h4>
+                  <div className="flex flex-wrap gap-2">
+                    {evolution.exames_anexos.map((examUrl, idx) => {
+                      const fileName = extractFileNameFromUrl(examUrl, idx);
+                      const isInvalid = isInvalidStorageUrl(examUrl);
+                      const viewerHref = isInvalid
+                        ? ""
+                        : buildExamViewerHref(examUrl, client?.id || evolution.client_id);
+
+                      return viewerHref ? (
+                        <a
+                          key={`${examUrl}-${idx}`}
+                          href={viewerHref}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-semibold text-slate-800 hover:border-teal-500 transition-colors"
+                        >
+                          <FileText className="w-3.5 h-3.5 text-teal-600 shrink-0" />
+                          <span>{fileName}</span>
+                        </a>
+                      ) : (
+                        <span
+                          key={`${examUrl}-${idx}`}
+                          className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-50 border border-slate-200 text-[11px] font-medium text-slate-500"
+                        >
+                          <FileText className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                          <span>{fileName}</span>
+                        </span>
+                      );
+                    })}
                   </div>
                 </div>
               )}

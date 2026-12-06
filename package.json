@@ -3,8 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "scripts": {
-    "dev": "next dev",
-    "build": "NODE_ENV=production next build",
+    "dev": "NODE_OPTIONS='--max-old-space-size=2048' next dev",
+    "build": "NODE_OPTIONS='--max-old-space-size=2048' NODE_ENV=production next build",
     "start": "next start",
     "lint": "eslint .",
     "clean": "node -e \"const fs=require('fs');['.next','.next-dev'].forEach(p=>{if(fs.existsSync(p))fs.rmSync(p,{recursive:true,force:true})})\""

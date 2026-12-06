@@ -99,6 +99,12 @@ export async function updateClinicalEvolutionAction(
     const prescricoesIds = input.prescricoes_ids || [];
     const homeCareFichaId = input.home_care_ficha_id || null;
     const finalStatus = input.status || "Ativo";
+    const sanitizedExamesAnexos = Array.isArray(input.exames_anexos)
+      ? input.exames_anexos
+          .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+          .map((item) => item.trim())
+          .filter((item) => !item.includes("supabase-storage-fallback.local"))
+      : [];
 
     // Assina payload canônico SOAP
     const rawPayloadToSign = {
@@ -122,7 +128,7 @@ export async function updateClinicalEvolutionAction(
             imc: calculatedImc,
           }
         : null,
-      exames_anexos: input.exames_anexos || [],
+      exames_anexos: sanitizedExamesAnexos,
       fotos_paciente: preservedFotosPaciente,
       profissional: input.profissional || "Dra. Juliana Sena",
       especialidade: input.especialidade || "Clínica Geral",

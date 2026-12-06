@@ -472,12 +472,14 @@ export async function generateTermoConsentimentoPdf(
     input.procedimentoNome?.trim() ||
     input.conteudoSnapshot?.procedimento?.trim() ||
     "Procedimento Estético";
+  const subTitleText =
+    input.conteudoSnapshot?.titulo?.trim() || procedimentoNome;
 
   pdfDoc.setTitle(
-    sanitizeText(regular, `Termo de Consentimento - ${procedimentoNome} - ${pacienteNome}`)
+    sanitizeText(regular, `Termo de Consentimento - ${subTitleText} - ${pacienteNome}`)
   );
   pdfDoc.setAuthor(CLINIC.profissional);
-  pdfDoc.setSubject(`Termo de Consentimento Livre e Esclarecido - ${procedimentoNome}`);
+  pdfDoc.setSubject(`Termo de Consentimento Livre e Esclarecido - ${subTitleText}`);
   pdfDoc.setProducer("Dra. Juliana Sena - Gestão Clínica");
   pdfDoc.setCreator("Dra. Juliana Sena - Gestão Clínica");
 
@@ -690,7 +692,7 @@ export async function generateTermoConsentimentoPdf(
   }
 
   y -= 2;
-  const subTitleLines = wrapText(procedimentoNome, bold, 10.5, CONTENT_W - 24);
+  const subTitleLines = wrapText(subTitleText, bold, 10.5, CONTENT_W - 24);
   for (const ln of subTitleLines) {
     drawText(page, ln, MARGIN, y - 10.5, {
       font: bold,
@@ -702,15 +704,7 @@ export async function generateTermoConsentimentoPdf(
     y -= 14.5;
   }
 
-  // Linha decorativa central sutil sob o subtítulo
-  const accentLineW = 72;
-  page.drawLine({
-    start: { x: MARGIN + (CONTENT_W - accentLineW) / 2, y: y - 2 },
-    end: { x: MARGIN + (CONTENT_W + accentLineW) / 2, y: y - 2 },
-    thickness: 1.6,
-    color: C.primary,
-  });
-  y -= 16;
+  y -= 14;
 
   // ============================================================================
   // 4. BLOCO DADOS DO PACIENTE (PAINEL ESTRUTURADO)
