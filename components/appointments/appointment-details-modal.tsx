@@ -22,6 +22,7 @@ import { useToast } from "@/components/ui/toast";
 import { useAuth } from "@/components/auth/auth-context";
 import { PatientAvatar } from "@/components/shared/patient-avatar";
 import { WhatsAppIcon } from "@/components/ui/whatsapp-icon";
+import { buildGoogleCalendarAddEventUrl } from "@/lib/google-calendar/calendar-url";
 
 interface AppointmentDetailsModalProps {
   isOpen: boolean;
@@ -42,11 +43,13 @@ export function AppointmentDetailsModal({
   const [isGenerating, setIsGenerating] = useState(false);
   const [checkoutUrl, setCheckoutUrl] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
+  const [copiedCalendar, setCopiedCalendar] = useState(false);
 
   useEffect(() => {
     if (isOpen) {
       setCheckoutUrl(null);
       setCopied(false);
+      setCopiedCalendar(false);
       setIsGenerating(false);
     }
   }, [isOpen, appointment?.id]);
@@ -155,6 +158,67 @@ export function AppointmentDetailsModal({
           description: "Não foi possível copiar o link automaticamente.",
         });
       }
+    }
+  };
+
+  const calendarAddUrl = buildGoogleCalendarAddEventUrl(appointment);
+  const rawPatientPhone = (appointment.client_telefone || "").replace(/\D/g, "");
+  const whatsappTargetPhone =
+    rawPatientPhone.startsWith("55") && rawPatientPhone.length >= 12
+      ? rawPatientPhone
+      : rawPatientPhone.length >= 10
+      ? `55${rawPatientPhone}`
+      : "";
+  const hasPatientPhone = Boolean(whatsappTargetPhone);
+
+  const calendarWhatsAppUrl = (() => {
+    if (!calendarAddUrl || !whatsappTargetPhone) return "";
+    const patientName = appointment.client_nome || "Paciente";
+    const formattedDate = formatDateBR(appointment.data);
+    const horarioLabel = appointment.horario_fim
+      ? `${appointment.horario_inicio} às ${appointment.horario_fim}`
+      : appointment.horario_inicio;
+    const procedimentoNome = appointment.procedimento || "Consulta";
+
+    const message = [
+      `Olá, ${patientName}!`,
+      `Seu atendimento com a Dra. Juliana Sena está agendado:`,
+      `• Procedimento: ${procedimentoNome}`,
+      `• Data: ${formattedDate}`,
+      `• Horário: ${horarioLabel}`,
+      ``,
+      `Salve na sua agenda pelo link abaixo:`,
+      calendarAddUrl,
+    ].join("\n");
+
+    return `https://wa.me/${whatsappTargetPhone}?text=${encodeURIComponent(message)}`;
+  })();
+
+  const handleCopyCalendarLink = async () => {
+    if (!calendarAddUrl) {
+      toast({
+        type: "error",
+        title: "Link indisponível",
+        description: "Dados de data ou horário incompletos para gerar o link.",
+      });
+      return;
+    }
+
+    try {
+      await navigator.clipboard.writeText(calendarAddUrl);
+      setCopiedCalendar(true);
+      setTimeout(() => setCopiedCalendar(false), 2000);
+      toast({
+        type: "success",
+        title: "Link Copiado",
+        description: "Link para adicionar ao Google Agenda copiado para a área de transferência.",
+      });
+    } catch {
+      toast({
+        type: "error",
+        title: "Erro ao copiar",
+        description: "Não foi possível copiar o link automaticamente.",
+      });
     }
   };
 
@@ -450,24 +514,85 @@ export function AppointmentDetailsModal({
             </div>
           </div>
 
-          {/* Integração Google Agenda */}
-          {appointment.google_html_link && (
-            <div className="p-4 rounded-md-2xl bg-surface-container border border-outline-variant flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
-              <div className="flex items-center gap-2 text-xs font-medium text-on-surface">
-                <Calendar className="w-4 h-4 text-primary shrink-0" />
-                <span>Sincronizado na Agenda Oficial</span>
+          {/* Bloco Adicionar ao Google Agenda (Espelho estrutural do card InfinitePay) */}
+          <div className="p-4 rounded-md-2xl bg-surface-container-high border border-outline-variant space-y-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="w-9 h-9 rounded-md-xl bg-primary-container text-on-primary-container flex items-center justify-center shrink-0 border border-primary/20">
+                  <Calendar className="w-4.5 h-4.5 text-primary" />
+                </div>
+                <div className="min-w-0">
+                  <h4 className="text-xs font-bold text-on-surface">
+                    Adicionar ao Google Agenda
+                  </h4>
+                  <p className="text-[11px] text-on-surface-variant">
+                    Copie ou envie o link para o paciente salvar na agenda
+                  </p>
+                </div>
               </div>
-              <a
-                href={appointment.google_html_link}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="inline-flex items-center gap-1.5 px-4 py-2 min-h-[44px] text-xs font-bold text-on-primary bg-primary hover:bg-primary/90 rounded-full shadow-2xs hover:shadow transition-all cursor-pointer md-state-layer"
-              >
-                <span>Ver no Google Agenda</span>
-                <ExternalLink className="w-3.5 h-3.5 shrink-0" />
-              </a>
+
+              {appointment.synced_with_google ? (
+                appointment.google_html_link ? (
+                  <a
+                    href={appointment.google_html_link}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    title="Abrir evento na agenda oficial"
+                    className="inline-flex items-center gap-1 px-2.5 py-1 text-[10px] font-bold rounded-md-sm bg-success-container text-on-success-container border border-success/30 hover:opacity-90 transition-opacity shrink-0"
+                  >
+                    <span>Sincronizado</span>
+                    <ExternalLink className="w-3 h-3 shrink-0" />
+                  </a>
+                ) : (
+                  <span className="px-2.5 py-1 text-[10px] font-bold rounded-md-sm bg-success-container text-on-success-container border border-success/30 shrink-0">
+                    Sincronizado
+                  </span>
+                )
+              ) : (
+                <span className="px-2.5 py-1 text-[10px] font-bold rounded-md-sm bg-warning-container text-on-warning-container border border-warning/30 shrink-0">
+                  Não sincronizado
+                </span>
+              )}
             </div>
-          )}
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-0.5">
+              <button
+                type="button"
+                disabled={!calendarAddUrl}
+                onClick={handleCopyCalendarLink}
+                className="min-h-[44px] px-3.5 py-2 rounded-md-lg border border-outline-variant bg-surface hover:bg-surface-container text-on-surface text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed shadow-2xs md-state-layer"
+              >
+                {copiedCalendar ? (
+                  <Check className="w-4 h-4 text-success shrink-0" />
+                ) : (
+                  <Copy className="w-4 h-4 text-on-surface-variant shrink-0" />
+                )}
+                <span>{copiedCalendar ? "Link Copiado!" : "Copiar Link"}</span>
+              </button>
+
+              {hasPatientPhone && calendarWhatsAppUrl ? (
+                <a
+                  href={calendarWhatsAppUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="min-h-[44px] px-3.5 py-2 rounded-md-lg bg-primary hover:bg-primary/90 text-on-primary text-xs font-bold flex items-center justify-center gap-2 transition-colors cursor-pointer shadow-2xs md-state-layer"
+                >
+                  <WhatsAppIcon className="w-4 h-4 shrink-0" />
+                  <span>Enviar Link da Agenda</span>
+                </a>
+              ) : (
+                <button
+                  type="button"
+                  disabled
+                  title="Paciente sem telefone cadastrado"
+                  className="min-h-[44px] px-3.5 py-2 rounded-md-lg bg-primary text-on-primary text-xs font-bold flex items-center justify-center gap-2 opacity-60 cursor-not-allowed shadow-2xs"
+                >
+                  <WhatsAppIcon className="w-4 h-4 shrink-0" />
+                  <span>Enviar Link da Agenda</span>
+                </button>
+              )}
+            </div>
+          </div>
         </div>
 
         {/* Rodapé de Ações */}

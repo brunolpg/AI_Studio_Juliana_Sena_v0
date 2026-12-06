@@ -12,12 +12,16 @@ export interface GoogleCalendarApiEvent {
 }
 
 import {
+  buildGoogleCalendarAddEventUrl,
   generateGoogleCalendarTemplateUrl,
+  type AppointmentCalendarSource,
   type GoogleCalendarEventInput,
 } from "./calendar-url";
 
 export {
+  buildGoogleCalendarAddEventUrl,
   generateGoogleCalendarTemplateUrl,
+  type AppointmentCalendarSource,
   type GoogleCalendarEventInput,
 };
 
