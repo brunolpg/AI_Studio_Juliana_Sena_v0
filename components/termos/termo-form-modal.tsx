@@ -231,13 +231,15 @@ export function TermoFormModal({
     const sortedTopicos = [...(selectedModelo.topicos || [])].sort(
       (a, b) => a.ordem - b.ordem
     );
+    const modeloTitulo = selectedModelo.titulo?.trim() || "";
+    const procedimentoNome =
+      selectedModelo.procedimento?.procedimento?.trim() ||
+      modeloTitulo ||
+      "Procedimento Estético";
 
     return {
-      titulo: selectedModelo.titulo || "Termo de Consentimento Livre e Esclarecido",
-      procedimento:
-        selectedModelo.procedimento?.procedimento ||
-        selectedModelo.titulo ||
-        "Procedimento Estético",
+      titulo: modeloTitulo || procedimentoNome,
+      procedimento: procedimentoNome,
       topicos: sortedTopicos.map((t, tIdx) => ({
         ordem: tIdx + 1,
         titulo: t.titulo,
@@ -288,7 +290,9 @@ export function TermoFormModal({
     if (!snapshot) return;
 
     const procedimentoNome =
-      selectedModelo.procedimento?.procedimento || selectedModelo.titulo;
+      selectedModelo.procedimento?.procedimento?.trim() ||
+      selectedModelo.titulo?.trim() ||
+      "Procedimento Estético";
 
     try {
       setIsGenerating(true);

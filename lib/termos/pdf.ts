@@ -472,8 +472,14 @@ export async function generateTermoConsentimentoPdf(
     input.procedimentoNome?.trim() ||
     input.conteudoSnapshot?.procedimento?.trim() ||
     "Procedimento Estético";
-  const subTitleText =
-    input.conteudoSnapshot?.titulo?.trim() || procedimentoNome;
+  const rawModeloTitulo = input.conteudoSnapshot?.titulo?.trim();
+  const modeloTitulo =
+    rawModeloTitulo &&
+    normalizeComparableTitle(rawModeloTitulo) !==
+      normalizeComparableTitle("Termo de Consentimento Livre e Esclarecido")
+      ? rawModeloTitulo
+      : "";
+  const subTitleText = modeloTitulo || procedimentoNome;
 
   pdfDoc.setTitle(
     sanitizeText(regular, `Termo de Consentimento - ${subTitleText} - ${pacienteNome}`)
@@ -574,7 +580,7 @@ export async function generateTermoConsentimentoPdf(
     );
     drawText(
       targetPage,
-      `${procedimentoNome}  •  Paciente: ${pacienteNome}`,
+      `${subTitleText}  •  Paciente: ${pacienteNome}`,
       leftX,
       topY - 19,
       {
@@ -676,7 +682,7 @@ export async function generateTermoConsentimentoPdf(
   y -= 18;
 
   // ============================================================================
-  // 2. TÍTULO PRINCIPAL + 3. SUBTÍTULO (PROCEDIMENTO)
+  // 2. TÍTULO PRINCIPAL + 3. SUBTÍTULO (TÍTULO DO MODELO / PROCEDIMENTO)
   // ============================================================================
   const mainTitle = "Termo de Consentimento Livre e Esclarecido";
   const mainTitleLines = wrapText(mainTitle, bold, 14.5, CONTENT_W);
