@@ -2453,11 +2453,17 @@ export async function generatePropostaPdf(input: PropostaPdfInput): Promise<File
       const footColW = twoFootCols ? (CONTENT_W - 28) / 2 : CONTENT_W - 20;
 
       const benLines = hasBen ? wrapText(opcao.beneficios!.trim(), footColW - 16, doc.regular, 8.2) : [];
-      const payItems = (opcao.formas_pagamento || []).map((fp) =>
-        fp.tipo === "a_vista"
-          ? `• À Vista: com ${fp.desconto || 0}% de desconto (${formatCurrencyBR(totalOpcao * (1 - (fp.desconto || 0) / 100))})`
-          : `• Parcelamento: até ${fp.num_parcelas || 1}x de ${formatCurrencyBR(totalOpcao / (fp.num_parcelas || 1))} sem juros`
-      );
+      const payItems = (opcao.formas_pagamento || []).map((fp) => {
+        if (fp.tipo === "a_vista") {
+          const desconto = fp.desconto || 0;
+          const valorFinal = formatCurrencyBR(totalOpcao * (1 - desconto / 100));
+          return desconto > 0
+            ? `• À VISTA (${desconto}% DE DESCONTO): ${valorFinal}`
+            : `• À VISTA: ${valorFinal}`;
+        }
+        const parcelas = fp.num_parcelas || 1;
+        return `• PARCELADO EM ATÉ ${parcelas}X SEM JUROS: ${parcelas}x de ${formatCurrencyBR(totalOpcao / parcelas)}`;
+      });
       const payLines = payItems.flatMap((line) => wrapText(line, footColW - 16, doc.regular, 8.2));
 
       const benH = hasBen ? 22 + benLines.length * 11.5 + 8 : 0;

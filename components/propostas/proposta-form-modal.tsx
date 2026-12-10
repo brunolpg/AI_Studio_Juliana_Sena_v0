@@ -459,7 +459,14 @@ export function PropostaFormModal({
       setProfissional(propostaToEdit.profissional || "Dra. Juliana Sena");
       setOpcoes(
         propostaToEdit.opcoes && propostaToEdit.opcoes.length > 0
-          ? JSON.parse(JSON.stringify(propostaToEdit.opcoes))
+          ? (JSON.parse(JSON.stringify(propostaToEdit.opcoes)) as OpcaoProposta[]).map((opc) => ({
+              ...opc,
+              id: opc.id || crypto.randomUUID(),
+              procedimentos: Array.isArray(opc.procedimentos) ? opc.procedimentos : [],
+              formas_pagamento: Array.isArray(opc.formas_pagamento)
+                ? opc.formas_pagamento.map((fp) => ({ ...fp }))
+                : [],
+            }))
           : [createDefaultOpcao(1)]
       );
       setCronogramaTitulo(
@@ -626,6 +633,143 @@ export function PropostaFormModal({
     setOpcoes(updated);
   };
 
+  // Auxiliares de formatação e gerenciamento de formas de pagamento por opção
+  const formatCurrencyBRL = (value: number) =>
+    (Number.isFinite(value) ? value : 0).toLocaleString("pt-BR", {
+      minimumFractionDigits: 2,
+      maximumFractionDigits: 2,
+    });
+
+  const getFormaPagamento = (
+    opcao: OpcaoProposta,
+    tipo: "a_vista" | "parcelado"
+  ): FormaPagamentoProposta | undefined => {
+    return (opcao.formas_pagamento || []).find((fp) => fp.tipo === tipo);
+  };
+
+  const toggleFormaPagamento = (
+    opcaoId: string,
+    tipo: "a_vista" | "parcelado"
+  ) => {
+    const target = opcoes.find((opc) => opc.id === opcaoId);
+    if (!target) return;
+
+    const currentFormas = Array.isArray(target.formas_pagamento)
+      ? target.formas_pagamento
+      : [];
+    const exists = currentFormas.some((fp) => fp.tipo === tipo);
+
+    if (exists && currentFormas.length <= 1) {
+      toast({
+        type: "warning",
+        title: "Condição obrigatória",
+        description: "Mantenha ao menos uma condição de pagamento ativa nesta opção.",
+      });
+      return;
+    }
+
+    setOpcoes((prev) =>
+      prev.map((opc) => {
+        if (opc.id !== opcaoId) return opc;
+        const formas = Array.isArray(opc.formas_pagamento)
+          ? [...opc.formas_pagamento]
+          : [];
+
+        if (exists) {
+          return {
+            ...opc,
+            formas_pagamento: formas.filter((fp) => fp.tipo !== tipo),
+          };
+        }
+
+        const novaForma: FormaPagamentoProposta =
+          tipo === "a_vista"
+            ? { tipo: "a_vista", desconto: 10 }
+            : { tipo: "parcelado", num_parcelas: 10 };
+
+        return {
+          ...opc,
+          formas_pagamento:
+            tipo === "a_vista" ? [novaForma, ...formas] : [...formas, novaForma],
+        };
+      })
+    );
+  };
+
+  const updateDescontoAVista = (opcaoId: string, desconto: number) => {
+    const clamped = Number.isFinite(desconto)
+      ? Math.min(100, Math.max(0, desconto))
+      : 0;
+
+    setOpcoes((prev) =>
+      prev.map((opc) => {
+        if (opc.id !== opcaoId) return opc;
+        const formas = Array.isArray(opc.formas_pagamento)
+          ? opc.formas_pagamento
+          : [];
+        const hasAVista = formas.some((fp) => fp.tipo === "a_vista");
+        const nextFormas: FormaPagamentoProposta[] = hasAVista
+          ? formas.map((fp) =>
+              fp.tipo === "a_vista" ? { ...fp, desconto: clamped } : fp
+            )
+          : [{ tipo: "a_vista", desconto: clamped }, ...formas];
+
+        return {
+          ...opc,
+          formas_pagamento: nextFormas,
+        };
+      })
+    );
+  };
+
+  const updateNumParcelas = (opcaoId: string, numParcelas: number) => {
+    const clamped = Number.isFinite(numParcelas)
+      ? Math.min(12, Math.max(1, Math.round(numParcelas)))
+      : 1;
+
+    setOpcoes((prev) =>
+      prev.map((opc) => {
+        if (opc.id !== opcaoId) return opc;
+        const formas = Array.isArray(opc.formas_pagamento)
+          ? opc.formas_pagamento
+          : [];
+        const hasParcelado = formas.some((fp) => fp.tipo === "parcelado");
+        const nextFormas: FormaPagamentoProposta[] = hasParcelado
+          ? formas.map((fp) =>
+              fp.tipo === "parcelado" ? { ...fp, num_parcelas: clamped } : fp
+            )
+          : [...formas, { tipo: "parcelado", num_parcelas: clamped }];
+
+        return {
+          ...opc,
+          formas_pagamento: nextFormas,
+        };
+      })
+    );
+  };
+
+  const sanitizeFormasPagamento = (
+    formas?: FormaPagamentoProposta[]
+  ): FormaPagamentoProposta[] => {
+    if (!Array.isArray(formas) || formas.length === 0) {
+      return [{ tipo: "a_vista", desconto: 0 }];
+    }
+    return formas.map((fp) => {
+      if (fp.tipo === "a_vista") {
+        const raw = Number(fp.desconto);
+        const desconto = Number.isFinite(raw)
+          ? Math.min(100, Math.max(0, Math.round(raw * 100) / 100))
+          : 0;
+        return { tipo: "a_vista", desconto };
+      }
+      const rawParcelas = Number(fp.num_parcelas);
+      const num_parcelas = Number.isFinite(rawParcelas)
+        ? Math.min(12, Math.max(1, Math.round(rawParcelas)))
+        : 1;
+      return { tipo: "parcelado", num_parcelas };
+    });
+  };
+
   // Gerenciamento de Cronograma
   const handleAddEtapa = () => {
     setEtapas([
@@ -706,13 +850,18 @@ export function PropostaFormModal({
 
     setIsSaving(true);
     try {
+      const sanitizedOpcoes: OpcaoProposta[] = opcoes.map((opc) => ({
+        ...opc,
+        formas_pagamento: sanitizeFormasPagamento(opc.formas_pagamento),
+      }));
+
       const input: PropostaInput = {
         paciente_id: pacienteId,
         titulo: titulo.trim(),
         objetivo: objetivo.trim(),
         profissional: profissional.trim() || "Dra. Juliana Sena",
         status: propostaToEdit?.status || "Ativo",
-        opcoes,
+        opcoes: sanitizedOpcoes,
         cronograma: {
           titulo: cronogramaTitulo.trim() || "Cronograma Clínico Inicial",
           etapas,
@@ -994,14 +1143,207 @@ export function PropostaFormModal({
                       </div>
 
                       <div className="flex justify-end pt-2">
-                        <span className="text-xs font-semibold text-slate-600 dark:text-slate-400">
+                        <span className="text-xs font-semibold text-on-surface-variant">
                           Total da Opção:{" "}
-                          <strong className="text-teal-700 dark:text-teal-300 font-mono text-sm ml-1">
-                            R$ {totalOpcao.toLocaleString("pt-BR", { minimumFractionDigits: 2 })}
+                          <strong className="text-primary font-mono text-sm ml-1">
+                            R$ {formatCurrencyBRL(totalOpcao)}
                           </strong>
                         </span>
                       </div>
                     </div>
+
+                    {/* Condições de Pagamento */}
+                    {(() => {
+                      const aVistaConfig = getFormaPagamento(opcao, "a_vista");
+                      const parceladoConfig = getFormaPagamento(opcao, "parcelado");
+                      const isAVistaAtivo = Boolean(aVistaConfig);
+                      const isParceladoAtivo = Boolean(parceladoConfig);
+                      const descontoAVista = aVistaConfig?.desconto ?? 0;
+                      const valorAVista = totalOpcao * (1 - descontoAVista / 100);
+                      const economiaAVista = Math.max(0, totalOpcao - valorAVista);
+                      const numParcelas = Math.min(
+                        12,
+                        Math.max(1, Math.round(parceladoConfig?.num_parcelas ?? 1))
+                      );
+                      const valorParcela = totalOpcao / numParcelas;
+
+                      return (
+                        <div className="space-y-3 pt-3 border-t border-outline-variant">
+                          <div className="flex items-center justify-between gap-2">
+                            <h4 className="text-[11px] font-bold uppercase tracking-wider text-on-surface-variant flex items-center gap-1.5">
+                              <CreditCard className="w-3.5 h-3.5 text-primary shrink-0" />
+                              <span>CONDIÇÕES DE PAGAMENTO</span>
+                            </h4>
+                            <span className="text-[11px] text-on-surface-variant">
+                              Configure desconto e parcelamento
+                            </span>
+                          </div>
+
+                          <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                            {/* Cartão 1 — Pagamento à Vista */}
+                            <div
+                              className={`p-3.5 rounded-md-lg border transition-colors space-y-3 ${
+                                isAVistaAtivo
+                                  ? "border-primary/40 bg-surface-container-lowest"
+                                  : "border-outline-variant bg-surface-container/60 opacity-75"
+                              }`}
+                            >
+                              <label className="flex items-center justify-between gap-3 min-h-[44px] cursor-pointer select-none">
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <input
+                                    type="checkbox"
+                                    checked={isAVistaAtivo}
+                                    onChange={() =>
+                                      toggleFormaPagamento(opcao.id, "a_vista")
+                                    }
+                                    className="h-4 w-4 rounded-sm border border-outline accent-primary cursor-pointer shrink-0"
+                                  />
+                                  <div className="min-w-0">
+                                    <span className="block text-xs font-bold text-on-surface">
+                                      À Vista
+                                    </span>
+                                    <span className="block text-[11px] text-on-surface-variant">
+                                      Pix, dinheiro ou transferência
+                                    </span>
+                                  </div>
+                                </div>
+                                <span
+                                  className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md-full shrink-0 ${
+                                    isAVistaAtivo
+                                      ? "bg-primary-container text-on-primary-container"
+                                      : "bg-surface-container-high text-on-surface-variant"
+                                  }`}
+                                >
+                                  {isAVistaAtivo ? "Ativo" : "Inativo"}
+                                </span>
+                              </label>
+
+                              {isAVistaAtivo && (
+                                <div className="space-y-2.5 pt-2 border-t border-outline-variant/60">
+                                  <div>
+                                    <label className="block text-[11px] font-semibold text-on-surface-variant mb-1">
+                                      Desconto (%)
+                                    </label>
+                                    <input
+                                      type="number"
+                                      min={0}
+                                      max={100}
+                                      step="0.5"
+                                      value={descontoAVista}
+                                      onChange={(e) => {
+                                        const raw = e.target.value.trim();
+                                        if (raw === "") {
+                                          updateDescontoAVista(opcao.id, 0);
+                                          return;
+                                        }
+                                        const parsed = parseFloat(
+                                          raw.replace(",", ".")
+                                        );
+                                        updateDescontoAVista(
+                                          opcao.id,
+                                          Number.isNaN(parsed) ? 0 : parsed
+                                        );
+                                      }}
+                                      placeholder="0"
+                                      className="w-full min-h-[44px] px-3 py-2 text-xs sm:text-sm font-mono font-semibold rounded-md-md border border-outline-variant bg-surface-container text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 focus:ring-primary transition-all"
+                                    />
+                                  </div>
+
+                                  <div className="p-2.5 rounded-md-md bg-surface-container flex flex-wrap items-center justify-between gap-2">
+                                    <div className="text-xs text-on-surface-variant">
+                                      Valor à vista:{" "}
+                                      <strong className="font-mono font-bold text-on-surface">
+                                        R$ {formatCurrencyBRL(valorAVista)}
+                                      </strong>
+                                    </div>
+                                    {descontoAVista > 0 && (
+                                      <span className="text-[11px] font-semibold px-2 py-0.5 rounded-md-full bg-success-container text-on-success-container font-mono">
+                                        Economia: R$ {formatCurrencyBRL(economiaAVista)}
+                                      </span>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Cartão 2 — Pagamento Parcelado */}
+                            <div
+                              className={`p-3.5 rounded-md-lg border transition-colors space-y-3 ${
+                                isParceladoAtivo
+                                  ? "border-primary/40 bg-surface-container-lowest"
+                                  : "border-outline-variant bg-surface-container/60 opacity-75"
+                              }`}
+                            >
+                              <label className="flex items-center justify-between gap-3 min-h-[44px] cursor-pointer select-none">
+                                <div className="flex items-center gap-2.5 min-w-0">
+                                  <input
+                                    type="checkbox"
+                                    checked={isParceladoAtivo}
+                                    onChange={() =>
+                                      toggleFormaPagamento(opcao.id, "parcelado")
+                                    }
+                                    className="h-4 w-4 rounded-sm border border-outline accent-primary cursor-pointer shrink-0"
+                                  />
+                                  <div className="min-w-0">
+                                    <span className="block text-xs font-bold text-on-surface">
+                                      Parcelado
+                                    </span>
+                                    <span className="block text-[11px] text-on-surface-variant">
+                                      Cartão de crédito sem juros
+                                    </span>
+                                  </div>
+                                </div>
+                                <span
+                                  className={`text-[10px] font-bold uppercase tracking-wider px-2 py-0.5 rounded-md-full shrink-0 ${
+                                    isParceladoAtivo
+                                      ? "bg-primary-container text-on-primary-container"
+                                      : "bg-surface-container-high text-on-surface-variant"
+                                  }`}
+                                >
+                                  {isParceladoAtivo ? "Ativo" : "Inativo"}
+                                </span>
+                              </label>
+
+                              {isParceladoAtivo && (
+                                <div className="space-y-2.5 pt-2 border-t border-outline-variant/60">
+                                  <div>
+                                    <label className="block text-[11px] font-semibold text-on-surface-variant mb-1">
+                                      Nº de Parcelas (1 a 12x)
+                                    </label>
+                                    <select
+                                      value={numParcelas}
+                                      onChange={(e) => {
+                                        const parsed = parseInt(e.target.value, 10);
+                                        updateNumParcelas(
+                                          opcao.id,
+                                          Number.isNaN(parsed) ? 1 : parsed
+                                        );
+                                      }}
+                                      className="w-full min-h-[44px] px-3 py-2 text-xs sm:text-sm font-semibold rounded-md-md border border-outline-variant bg-surface-container text-on-surface focus:outline-none focus:ring-2 focus:ring-primary transition-all cursor-pointer"
+                                    >
+                                      {Array.from({ length: 12 }, (_, idx) => idx + 1).map(
+                                        (parcela) => (
+                                          <option key={parcela} value={parcela}>
+                                            {parcela}x sem juros
+                                          </option>
+                                        )
+                                      )}
+                                    </select>
+                                  </div>
+
+                                  <div className="p-2.5 rounded-md-md bg-surface-container text-xs text-on-surface-variant">
+                                    <strong className="font-mono font-bold text-on-surface">
+                                      {numParcelas}x de R$ {formatCurrencyBRL(valorParcela)}
+                                    </strong>{" "}
+                                    sem juros
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                      );
+                    })()}
                   </div>
                 );
               })}

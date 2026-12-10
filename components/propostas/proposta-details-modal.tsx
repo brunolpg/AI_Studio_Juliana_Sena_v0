@@ -367,7 +367,7 @@ export function PropostaDetailsModal({
                                     >
                                       <div>
                                         <span className="text-xs font-bold text-emerald-900 dark:text-emerald-300 block">
-                                          À Vista ({desc}% desc.)
+                                          À VISTA{desc > 0 ? ` (${desc}% DE DESCONTO)` : ""}
                                         </span>
                                         <span className="text-[11px] text-emerald-700 dark:text-emerald-400">
                                           Pix ou Transferência
@@ -391,7 +391,7 @@ export function PropostaDetailsModal({
                                           Cartão de Crédito
                                         </span>
                                         <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                                          Em até {parcelas}x sem juros
+                                          PARCELADO EM ATÉ {parcelas}X SEM JUROS
                                         </span>
                                       </div>
                                       <span className="text-xs font-bold text-slate-800 dark:text-slate-200 font-mono text-right">
