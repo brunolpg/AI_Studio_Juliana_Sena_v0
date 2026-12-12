@@ -58,29 +58,57 @@ export const modeloCronogramaItemSchema = z
     path: ["dia_fim"],
   });
 
-export const homeCareFichaSchema = z.object({
-  id: z.string().uuid().optional(),
-  paciente_id: z.string().uuid("Paciente é obrigatório"),
-  appointment_id: z.string().uuid().optional().nullable(),
-  titulo_protocolo: z
-    .string()
-    .trim()
-    .min(3, "O título do protocolo deve ter pelo menos 3 caracteres"),
-  data_home_care: z
-    .string()
-    .regex(/^\d{4}-\d{2}-\d{2}$/, "Data deve estar no formato AAAA-MM-DD"),
-  incluir_atencao_critica: z.boolean().default(true),
-  atencao_critica_titulo: z.string().trim().optional().nullable(),
-  atencao_critica_texto: z.string().trim().optional().nullable(),
-  incluir_recomendacoes: z.boolean().default(false),
-  status: homeCareStatusEnum.default("Ativo"),
-  profissional: z.string().optional().default("Dra. Juliana Sena"),
-  cuidados: z
-    .array(topicoItemSchema)
-    .min(1, "É obrigatório incluir ao menos 1 item no grupo de Cuidados"),
-  cronograma: z.array(cronogramaItemSchema).default([]),
-  recomendacoes: z.array(topicoItemSchema).optional().default([]),
+export const homeCareRastreabilidadeSchema = z.object({
+  produto_marca: z.string().trim().default(""),
+  apresentacao_reconstituicao: z.string().trim().default(""),
+  lote: z.string().trim().default(""),
+  data_validade: z.string().trim().default(""),
+  registro_anvisa: z.string().trim().default(""),
 });
+
+export const homeCareFichaSchema = z
+  .object({
+    id: z.string().uuid().optional(),
+    paciente_id: z.string().uuid("Paciente é obrigatório"),
+    appointment_id: z.string().uuid().optional().nullable(),
+    titulo_protocolo: z
+      .string()
+      .trim()
+      .min(3, "O título do protocolo deve ter pelo menos 3 caracteres"),
+    data_home_care: z
+      .string()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, "Data deve estar no formato AAAA-MM-DD"),
+    incluir_atencao_critica: z.boolean().default(true),
+    atencao_critica_titulo: z.string().trim().optional().nullable(),
+    atencao_critica_texto: z.string().trim().optional().nullable(),
+    incluir_recomendacoes: z.boolean().default(false),
+    incluir_rastreabilidade: z.boolean().default(false),
+    rastreabilidade: homeCareRastreabilidadeSchema.optional().nullable(),
+    status: homeCareStatusEnum.default("Ativo"),
+    profissional: z.string().optional().default("Dra. Juliana Sena"),
+    cuidados: z
+      .array(topicoItemSchema)
+      .min(1, "É obrigatório incluir ao menos 1 item no grupo de Cuidados"),
+    cronograma: z.array(cronogramaItemSchema).default([]),
+    recomendacoes: z.array(topicoItemSchema).optional().default([]),
+  })
+  .superRefine((data, ctx) => {
+    if (!data.incluir_rastreabilidade) return;
+    if (!data.rastreabilidade?.produto_marca?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Informe o Produto / Marca Comercial para a rastreabilidade.",
+        path: ["rastreabilidade", "produto_marca"],
+      });
+    }
+    if (!data.rastreabilidade?.lote?.trim()) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: "Informe o Lote do produto para a rastreabilidade.",
+        path: ["rastreabilidade", "lote"],
+      });
+    }
+  });
 
 export const homeCareModeloSchema = z.object({
   id: z.string().uuid().optional(),
@@ -108,6 +136,7 @@ export const homeCareModeloSchema = z.object({
 export type TopicoItemInput = z.infer<typeof topicoItemSchema>;
 export type CronogramaItemInput = z.infer<typeof cronogramaItemSchema>;
 export type ModeloCronogramaItemInput = z.infer<typeof modeloCronogramaItemSchema>;
+export type HomeCareRastreabilidadeInput = z.infer<typeof homeCareRastreabilidadeSchema>;
 export type HomeCareFichaInput = z.infer<typeof homeCareFichaSchema>;
 export type HomeCareModeloInput = z.infer<typeof homeCareModeloSchema>;
 

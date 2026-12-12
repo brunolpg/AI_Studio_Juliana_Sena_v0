@@ -315,6 +315,19 @@ export async function saveHomeCareFicha(input: SaveHomeCareFichaInput): Promise<
     }
 
     // 4. Montar payload canônico determinístico
+    const incluirRastreabilidade = Boolean(validData.incluir_rastreabilidade);
+    const rastreabilidadeNormalizada =
+      incluirRastreabilidade && validData.rastreabilidade
+        ? {
+            produto_marca: validData.rastreabilidade.produto_marca.trim(),
+            apresentacao_reconstituicao:
+              validData.rastreabilidade.apresentacao_reconstituicao.trim(),
+            lote: validData.rastreabilidade.lote.trim(),
+            data_validade: validData.rastreabilidade.data_validade.trim(),
+            registro_anvisa: validData.rastreabilidade.registro_anvisa.trim(),
+          }
+        : null;
+
     const canonicalPayload = {
       paciente_id: validData.paciente_id,
       appointment_id: validData.appointment_id || null,
@@ -324,6 +337,8 @@ export async function saveHomeCareFicha(input: SaveHomeCareFichaInput): Promise<
       incluir_atencao_critica: incluirAtencaoCritica,
       atencao_critica_titulo: atencaoCriticaTitulo,
       atencao_critica_texto: atencaoCriticaTexto,
+      incluir_rastreabilidade: incluirRastreabilidade,
+      rastreabilidade: rastreabilidadeNormalizada,
       cuidados: processadosCuidados.map((c) => ({
         ordem: c.ordem,
         titulo: c.titulo,
@@ -368,6 +383,8 @@ export async function saveHomeCareFicha(input: SaveHomeCareFichaInput): Promise<
       atencao_critica_titulo: atencaoCriticaTitulo,
       atencao_critica_texto: atencaoCriticaTexto,
       incluir_recomendacoes: validData.incluir_recomendacoes,
+      incluir_rastreabilidade: incluirRastreabilidade,
+      rastreabilidade: rastreabilidadeNormalizada,
       status: validData.status || "Ativo",
       profissional: profissionalNome,
       payload_canonico: canonicalPayload,
@@ -519,6 +536,8 @@ export async function getPatientHomeCareFichas(pacienteId: string): Promise<Home
         atencao_critica_titulo,
         atencao_critica_texto,
         incluir_recomendacoes,
+        incluir_rastreabilidade,
+        rastreabilidade,
         status,
         profissional,
         payload_hash,
@@ -614,6 +633,11 @@ export async function getPatientHomeCareFichas(pacienteId: string): Promise<Home
 
       return {
         ...f,
+        incluir_rastreabilidade: Boolean(f.incluir_rastreabilidade),
+        rastreabilidade:
+          f.incluir_rastreabilidade && f.rastreabilidade
+            ? f.rastreabilidade
+            : null,
         cuidados,
         cronograma: cronoDaFicha.map((cr: any) => ({
           ...cr,

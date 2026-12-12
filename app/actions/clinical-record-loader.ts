@@ -194,6 +194,8 @@ const HOME_CARE_FICHAS_COLUMNS = `
   atencao_critica_titulo,
   atencao_critica_texto,
   incluir_recomendacoes,
+  incluir_rastreabilidade,
+  rastreabilidade,
   status,
   profissional,
   payload_hash,

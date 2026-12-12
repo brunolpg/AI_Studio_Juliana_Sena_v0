@@ -477,6 +477,71 @@ export function PrintHomeCareModal({
                   </div>
                 </div>
               )}
+
+              {/* 7. Bloco: RASTREABILIDADE DO PRODUTO (CONTROLE DIGITAL) (Se ativo) */}
+              {ficha.incluir_rastreabilidade && ficha.rastreabilidade && (
+                <div className="mb-6 space-y-3 print-avoid-break break-inside-avoid">
+                  <div className="border-b-2 border-primary pb-1.5 flex items-center justify-between section-title">
+                    <h3 className="text-xs font-black text-on-surface uppercase tracking-widest flex items-center gap-2">
+                      <span className="w-2 h-2 rounded-md-full bg-primary inline-block" />
+                      RASTREABILIDADE DO PRODUTO (CONTROLE DIGITAL)
+                    </h3>
+                  </div>
+
+                  <div className="p-3.5 rounded-md-md bg-surface-container-low border border-outline-variant space-y-3 text-xs">
+                    <p className="text-[11px] text-on-surface-variant leading-relaxed">
+                      Este registro garante a procedência, originalidade e segurança sanitária do insumo utilizado:
+                    </p>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-2.5 pt-1 border-t border-outline-variant/70">
+                      <div className="sm:col-span-2">
+                        <span className="block text-[10px] font-bold uppercase tracking-wider text-on-surface-variant">
+                          Produto / Marca Comercial
+                        </span>
+                        <span className="block text-xs font-bold text-on-surface mt-0.5">
+                          {ficha.rastreabilidade.produto_marca?.trim() || "—"}
+                        </span>
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <span className="block text-[10px] font-bold uppercase tracking-wider text-on-surface-variant">
+                          Apresentação / Reconstituição
+                        </span>
+                        <span className="block text-xs font-medium text-on-surface mt-0.5">
+                          {ficha.rastreabilidade.apresentacao_reconstituicao?.trim() || "—"}
+                        </span>
+                      </div>
+
+                      <div>
+                        <span className="block text-[10px] font-bold uppercase tracking-wider text-on-surface-variant">
+                          Lote
+                        </span>
+                        <span className="block text-xs font-bold text-on-surface mt-0.5 font-mono">
+                          {ficha.rastreabilidade.lote?.trim() || "—"}
+                        </span>
+                      </div>
+
+                      <div>
+                        <span className="block text-[10px] font-bold uppercase tracking-wider text-on-surface-variant">
+                          Data de Validade
+                        </span>
+                        <span className="block text-xs font-medium text-on-surface mt-0.5">
+                          {formatDateBR(ficha.rastreabilidade.data_validade)}
+                        </span>
+                      </div>
+
+                      <div className="sm:col-span-2">
+                        <span className="block text-[10px] font-bold uppercase tracking-wider text-on-surface-variant">
+                          Número do Registro ANVISA
+                        </span>
+                        <span className="block text-xs font-medium text-on-surface mt-0.5 font-mono">
+                          {ficha.rastreabilidade.registro_anvisa?.trim() || "—"}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
             </div>
 
             {/* 7. Rodapé Institucional com Chancela Criptográfica */}

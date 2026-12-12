@@ -33,6 +33,14 @@ export interface HomeCareCronogramaItem {
   objetivo_clinico: string;
 }
 
+export interface HomeCareRastreabilidade {
+  produto_marca: string;
+  apresentacao_reconstituicao: string;
+  lote: string;
+  data_validade: string;
+  registro_anvisa: string;
+}
+
 export interface HomeCareFicha {
   id: string;
   paciente_id: string;
@@ -43,6 +51,8 @@ export interface HomeCareFicha {
   atencao_critica_titulo?: string | null;
   atencao_critica_texto?: string | null;
   incluir_recomendacoes: boolean;
+  incluir_rastreabilidade?: boolean;
+  rastreabilidade?: HomeCareRastreabilidade | null;
   status: HomeCareStatus;
   profissional: string;
   payload_canonico?: any;
@@ -85,6 +95,8 @@ export interface SaveHomeCareFichaInput {
   atencao_critica_titulo?: string | null;
   atencao_critica_texto?: string | null;
   incluir_recomendacoes: boolean;
+  incluir_rastreabilidade?: boolean;
+  rastreabilidade?: HomeCareRastreabilidade | null;
   status?: HomeCareStatus;
   profissional?: string;
   cuidados: Array<{

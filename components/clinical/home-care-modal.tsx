@@ -30,12 +30,21 @@ import type {
   HomeCareTopico,
   HomeCareFichaCompleta,
   HomeCareModelo,
+  HomeCareRastreabilidade,
   SaveHomeCareFichaInput,
   HomeCareStatus,
 } from "@/types/home-care";
 import { HomeCareModeloModal } from "./home-care-modelo-modal";
 
 const DEFAULT_ATENCAO_CRITICA_TITULO = "ATENÇÃO CRÍTICA — CUIDADOS";
+
+const EMPTY_RASTREABILIDADE: HomeCareRastreabilidade = {
+  produto_marca: "",
+  apresentacao_reconstituicao: "",
+  lote: "",
+  data_validade: "",
+  registro_anvisa: "",
+};
 
 interface HomeCareModalProps {
   isOpen: boolean;
@@ -146,6 +155,10 @@ export function HomeCareModal({
   ]);
 
   const [recomendacoes, setRecomendacoes] = useState<CuidadoFormItem[]>([]);
+  const [incluirRastreabilidade, setIncluirRastreabilidade] = useState(false);
+  const [rastreabilidade, setRastreabilidade] = useState<HomeCareRastreabilidade>({
+    ...EMPTY_RASTREABILIDADE,
+  });
 
   const targetPacienteId = initialData?.paciente_id || pacienteId || "";
   const targetPacienteNome = initialData?.paciente?.nome || pacienteNome || "Paciente Selecionado";
@@ -255,6 +268,21 @@ export function HomeCareModal({
               }))
             );
           }
+
+          setIncluirRastreabilidade(Boolean(initialData.incluir_rastreabilidade));
+          setRastreabilidade(
+            initialData.rastreabilidade
+              ? {
+                  produto_marca: initialData.rastreabilidade.produto_marca || "",
+                  apresentacao_reconstituicao:
+                    initialData.rastreabilidade.apresentacao_reconstituicao || "",
+                  lote: initialData.rastreabilidade.lote || "",
+                  data_validade: initialData.rastreabilidade.data_validade || "",
+                  registro_anvisa:
+                    initialData.rastreabilidade.registro_anvisa || "",
+                }
+              : { ...EMPTY_RASTREABILIDADE }
+          );
         } else {
           // Reset default para novo
           setTituloProtocolo("Protocolo de Cuidados Domiciliares (Home Care)");
@@ -310,6 +338,8 @@ export function HomeCareModal({
               texto: "Aguardar a descamação natural da pele para evitar marcas ou hiperpigmentação pós-inflamatória.",
             },
           ]);
+          setIncluirRastreabilidade(false);
+          setRastreabilidade({ ...EMPTY_RASTREABILIDADE });
         }
       } catch (err: any) {
         console.error("Erro ao carregar dados do modal Home Care:", err);
@@ -555,6 +585,17 @@ export function HomeCareModal({
       }
     }
 
+    if (incluirRastreabilidade) {
+      if (!rastreabilidade.produto_marca.trim()) {
+        setErrorMsg("Informe o Produto / Marca Comercial na seção de Rastreabilidade.");
+        return;
+      }
+      if (!rastreabilidade.lote.trim()) {
+        setErrorMsg("Informe o Lote na seção de Rastreabilidade.");
+        return;
+      }
+    }
+
     setLoading(true);
 
     try {
@@ -568,6 +609,17 @@ export function HomeCareModal({
         atencao_critica_titulo: incluirAtencaoCritica ? atencaoCriticaTitulo.trim() : null,
         atencao_critica_texto: incluirAtencaoCritica ? atencaoCriticaTexto.trim() : null,
         incluir_recomendacoes: incluirRecomendacoes,
+        incluir_rastreabilidade: incluirRastreabilidade,
+        rastreabilidade: incluirRastreabilidade
+          ? {
+              produto_marca: rastreabilidade.produto_marca.trim(),
+              apresentacao_reconstituicao:
+                rastreabilidade.apresentacao_reconstituicao.trim(),
+              lote: rastreabilidade.lote.trim(),
+              data_validade: rastreabilidade.data_validade.trim(),
+              registro_anvisa: rastreabilidade.registro_anvisa.trim(),
+            }
+          : null,
         status: status,
         cuidados: cuidados.map((c, i) => ({
           topico_id: c.topico_id,
@@ -1458,6 +1510,180 @@ export function HomeCareModal({
                   </div>
                 </div>
               )}
+
+              {/* RASTREABILIDADE DO PRODUTO (CONTROLE DIGITAL) — Opcional */}
+              <div className="pt-2">
+                {!incluirRastreabilidade ? (
+                  <div className="p-4 rounded-md-lg border border-dashed border-outline-variant bg-surface-container-low flex items-center justify-between flex-wrap gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-9 h-9 rounded-md-md bg-primary-container text-on-primary-container flex items-center justify-center shrink-0">
+                        <ShieldCheck className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <span className="text-xs font-bold text-on-surface block">
+                          Rastreabilidade do Produto (Controle Digital)
+                        </span>
+                        <span className="text-[11px] text-on-surface-variant block">
+                          Registrar procedência, lote, validade e registro ANVISA do insumo utilizado
+                        </span>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => setIncluirRastreabilidade(true)}
+                      className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 rounded-md-full text-xs font-semibold leading-none bg-primary-container text-on-primary-container hover:opacity-90 active:scale-[0.98] transition-all cursor-pointer shadow-xs shrink-0 whitespace-nowrap"
+                    >
+                      <Plus className="w-4 h-4 shrink-0" />
+                      <span>Adicionar Rastreabilidade</span>
+                    </button>
+                  </div>
+                ) : (
+                  <div className="p-4 sm:p-5 rounded-md-lg border border-primary/40 bg-surface-container-low space-y-4">
+                    <div className="flex items-center justify-between flex-wrap gap-2 pb-3 border-b border-outline-variant">
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-8 h-8 rounded-md-md bg-primary-container text-on-primary-container flex items-center justify-center shrink-0">
+                          <ShieldCheck className="w-4 h-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <span className="text-xs font-bold text-on-surface uppercase tracking-wider block">
+                            Rastreabilidade do Produto (Controle Digital)
+                          </span>
+                          <span className="text-[11px] text-on-surface-variant block">
+                            Dados incluídos no relatório impresso e protegidos pela assinatura SHA-256
+                          </span>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => setIncluirRastreabilidade(false)}
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 text-xs font-semibold text-on-error-container bg-error-container hover:opacity-90 rounded-md-md border border-error/30 transition-opacity cursor-pointer shrink-0"
+                        title="Remover bloco de rastreabilidade desta ficha"
+                      >
+                        <Trash2 className="w-4 h-4 shrink-0" />
+                        <span>Remover Bloco</span>
+                      </button>
+                    </div>
+
+                    <p className="text-xs text-on-surface-variant leading-relaxed">
+                      Este registro garante a procedência, originalidade e segurança sanitária do insumo utilizado:
+                    </p>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+                      <div className="md:col-span-2 space-y-1">
+                        <label
+                          htmlFor="home-care-rastreabilidade-produto"
+                          className="block text-xs font-semibold text-on-surface"
+                        >
+                          Produto / Marca Comercial *
+                        </label>
+                        <input
+                          id="home-care-rastreabilidade-produto"
+                          type="text"
+                          value={rastreabilidade.produto_marca}
+                          onChange={(e) =>
+                            setRastreabilidade((prev) => ({
+                              ...prev,
+                              produto_marca: e.target.value,
+                            }))
+                          }
+                          placeholder="Ex.: Toxina Botulínica Tipo A — Marca X"
+                          required={incluirRastreabilidade}
+                          className="w-full min-h-[44px] px-3.5 py-2 rounded-md-md border text-xs sm:text-sm bg-surface-container-lowest border-outline-variant text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
+                        />
+                      </div>
+
+                      <div className="md:col-span-2 space-y-1">
+                        <label
+                          htmlFor="home-care-rastreabilidade-apresentacao"
+                          className="block text-xs font-semibold text-on-surface"
+                        >
+                          Apresentação / Reconstituição
+                        </label>
+                        <input
+                          id="home-care-rastreabilidade-apresentacao"
+                          type="text"
+                          value={rastreabilidade.apresentacao_reconstituicao}
+                          onChange={(e) =>
+                            setRastreabilidade((prev) => ({
+                              ...prev,
+                              apresentacao_reconstituicao: e.target.value,
+                            }))
+                          }
+                          placeholder="Ex.: 100U + 2,5ml de diluente"
+                          className="w-full min-h-[44px] px-3.5 py-2 rounded-md-md border text-xs sm:text-sm bg-surface-container-lowest border-outline-variant text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="home-care-rastreabilidade-lote"
+                          className="block text-xs font-semibold text-on-surface"
+                        >
+                          Lote *
+                        </label>
+                        <input
+                          id="home-care-rastreabilidade-lote"
+                          type="text"
+                          value={rastreabilidade.lote}
+                          onChange={(e) =>
+                            setRastreabilidade((prev) => ({
+                              ...prev,
+                              lote: e.target.value,
+                            }))
+                          }
+                          placeholder="Ex.: L2026A045"
+                          required={incluirRastreabilidade}
+                          className="w-full min-h-[44px] px-3.5 py-2 rounded-md-md border text-xs sm:text-sm bg-surface-container-lowest border-outline-variant text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
+                        />
+                      </div>
+
+                      <div className="space-y-1">
+                        <label
+                          htmlFor="home-care-rastreabilidade-validade"
+                          className="block text-xs font-semibold text-on-surface"
+                        >
+                          Data de Validade
+                        </label>
+                        <input
+                          id="home-care-rastreabilidade-validade"
+                          type="date"
+                          value={rastreabilidade.data_validade}
+                          onChange={(e) =>
+                            setRastreabilidade((prev) => ({
+                              ...prev,
+                              data_validade: e.target.value,
+                            }))
+                          }
+                          className="w-full min-h-[44px] px-3.5 py-2 rounded-md-md border text-xs sm:text-sm bg-surface-container-lowest border-outline-variant text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
+                        />
+                      </div>
+
+                      <div className="md:col-span-2 space-y-1">
+                        <label
+                          htmlFor="home-care-rastreabilidade-anvisa"
+                          className="block text-xs font-semibold text-on-surface"
+                        >
+                          Número do Registro ANVISA
+                        </label>
+                        <input
+                          id="home-care-rastreabilidade-anvisa"
+                          type="text"
+                          value={rastreabilidade.registro_anvisa}
+                          onChange={(e) =>
+                            setRastreabilidade((prev) => ({
+                              ...prev,
+                              registro_anvisa: e.target.value,
+                            }))
+                          }
+                          placeholder="Ex.: 1.0147.0185.001-2"
+                          className="w-full min-h-[44px] px-3.5 py-2 rounded-md-md border text-xs sm:text-sm bg-surface-container-lowest border-outline-variant text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+              </div>
             </>
           )}
 
