@@ -2168,8 +2168,10 @@ export async function generateHomeCarePdf(input: HomeCarePdfInput): Promise<File
           : `A PARTIR DO DIA ${cr.dia_inicio}`;
       const p1 = wrapText(periodoTexto, col1W - 14, doc.bold, 8.2);
       const p1Sub = cr.fase_titulo ? wrapText(cr.fase_titulo, col1W - 14, doc.regular, 7.6) : [];
-      const p2 = wrapText(cr.nome_formula || "", col2W - 14, doc.bold, 8.8);
-      const p2Sub = cr.posologia ? wrapText(cr.posologia, col2W - 14, doc.regular, 8.2) : [];
+      const nomeFormula = cr.nome_formula?.trim() || "";
+      const posologia = cr.posologia?.trim() || "";
+      const p2 = nomeFormula ? wrapText(nomeFormula, col2W - 14, doc.bold, 8.8) : [];
+      const p2Sub = posologia ? wrapText(posologia, col2W - 14, doc.regular, 8.2) : [];
       const p3 = wrapText(cr.objetivo_clinico || "", col3W - 14, doc.regular, 8.2);
 
       const h1 = p1.length * 11 + (p1Sub.length > 0 ? p1Sub.length * 10 + 3 : 0);

@@ -566,10 +566,22 @@ export function HomeCareModeloModal({
 
     for (let i = 0; i < cronograma.length; i++) {
       const cr = cronograma[i];
+      if (!Number.isInteger(Number(cr.dia_inicio)) || Number(cr.dia_inicio) < 1) {
+        setFormError(
+          `Na etapa ${i + 1} do cronograma, informe um Dia Inicial válido (>= 1).`
+        );
+        return;
+      }
       const diaFimNormalizado = normalizeDiaFim(cr.dia_fim);
       if (diaFimNormalizado !== null && diaFimNormalizado < cr.dia_inicio) {
         setFormError(
           `Na etapa ${i + 1} do cronograma, o Dia Final deve ser maior ou igual ao Dia Inicial.`
+        );
+        return;
+      }
+      if (cr.objetivo_clinico.trim().length < 2) {
+        setFormError(
+          `Na etapa ${i + 1} do cronograma, informe o objetivo clínico (mín. 2 caracteres).`
         );
         return;
       }
@@ -625,7 +637,7 @@ export function HomeCareModeloModal({
         formula_id: cr.formula_id || null,
         nome_formula: cr.nome_formula.trim() || null,
         posologia: cr.posologia.trim() || null,
-        objetivo_clinico: cr.objetivo_clinico.trim() || null,
+        objetivo_clinico: cr.objetivo_clinico.trim(),
       })),
       recomendacoes: validRecomendacoes.map((r, idx) => ({
         topico_id: r.topico_id || null,
@@ -1369,7 +1381,7 @@ export function HomeCareModeloModal({
 
                       <div className="space-y-1">
                         <label className="text-xs font-semibold text-on-surface block">
-                          Objetivo Clínico (Opcional)
+                          Objetivo Clínico *
                         </label>
                         <input
                           type="text"
@@ -1382,6 +1394,7 @@ export function HomeCareModeloModal({
                             )
                           }
                           placeholder="Ex: Promover reepitelização acelerada e restaurar a barreira cutânea"
+                          required
                           className="w-full min-h-[44px] px-3.5 py-2 rounded-md-md border text-xs sm:text-sm bg-surface-container-lowest border-outline-variant text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
                         />
                       </div>

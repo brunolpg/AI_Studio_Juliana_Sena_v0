@@ -25,38 +25,19 @@ export const cronogramaItemSchema = z
       .nullable(),
     fase_titulo: z.string().trim().optional().nullable(),
     formula_id: z.string().uuid().optional().nullable(),
-    nome_formula: z.string().trim().min(1, "O nome do produto/fórmula é obrigatório"),
-    posologia: z.string().trim().min(1, "A posologia e frequência são obrigatórias"),
-    objetivo_clinico: z.string().trim().min(1, "O objetivo clínico é obrigatório"),
+    nome_formula: z.string().trim().optional().nullable(),
+    posologia: z.string().trim().optional().nullable(),
+    objetivo_clinico: z
+      .string()
+      .trim()
+      .min(2, "Informe o objetivo clínico"),
   })
   .refine((data) => data.dia_fim == null || data.dia_fim >= data.dia_inicio, {
     message: "O dia final deve ser maior ou igual ao dia inicial",
     path: ["dia_fim"],
   });
 
-export const modeloCronogramaItemSchema = z
-  .object({
-    ordem: z.number().int().optional(),
-    dia_inicio: z
-      .number({ invalid_type_error: "Dia de início deve ser um número" })
-      .int()
-      .min(1, "O dia inicial deve ser >= 1"),
-    dia_fim: z
-      .number({ invalid_type_error: "Dia final deve ser um número" })
-      .int()
-      .min(1, "O dia final deve ser >= 1")
-      .optional()
-      .nullable(),
-    fase_titulo: z.string().trim().optional().nullable(),
-    formula_id: z.string().uuid().optional().nullable(),
-    nome_formula: z.string().trim().optional().nullable(),
-    posologia: z.string().trim().optional().nullable(),
-    objetivo_clinico: z.string().trim().optional().nullable(),
-  })
-  .refine((data) => data.dia_fim == null || data.dia_fim >= data.dia_inicio, {
-    message: "O dia final deve ser maior ou igual ao dia inicial",
-    path: ["dia_fim"],
-  });
+export const modeloCronogramaItemSchema = cronogramaItemSchema;
 
 export const homeCareRastreabilidadeSchema = z.object({
   produto_marca: z.string().trim().default(""),

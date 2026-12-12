@@ -206,7 +206,9 @@ export function HomeCareCards({
                                   : `Dia ${cr.dia_inicio}`}
                               </span>
                               <span className="text-xs font-medium text-on-surface truncate text-left">
-                                {cr.nome_formula}
+                                {cr.nome_formula?.trim() ||
+                                  cr.fase_titulo?.trim() ||
+                                  cr.objetivo_clinico}
                               </span>
                             </div>
                           ))}

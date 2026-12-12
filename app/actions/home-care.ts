@@ -356,8 +356,8 @@ export async function saveHomeCareFicha(input: SaveHomeCareFichaInput): Promise<
             : null,
         fase_titulo: cr.fase_titulo?.trim() || null,
         formula_id: cr.formula_id || null,
-        nome_formula: cr.nome_formula.trim(),
-        posologia: cr.posologia.trim(),
+        nome_formula: cr.nome_formula?.trim() || null,
+        posologia: cr.posologia?.trim() || null,
         objetivo_clinico: cr.objetivo_clinico.trim(),
       })),
       recomendacoes: validData.incluir_recomendacoes
@@ -461,8 +461,8 @@ export async function saveHomeCareFicha(input: SaveHomeCareFichaInput): Promise<
           : null,
       fase_titulo: cr.fase_titulo?.trim() || null,
       formula_id: cr.formula_id || null,
-      nome_formula: cr.nome_formula.trim(),
-      posologia: cr.posologia.trim(),
+      nome_formula: cr.nome_formula?.trim() || null,
+      posologia: cr.posologia?.trim() || null,
       objetivo_clinico: cr.objetivo_clinico.trim(),
     }));
 
@@ -878,7 +878,7 @@ export async function saveHomeCareModelo(
         formula_id: cr.formula_id || null,
         nome_formula: cr.nome_formula?.trim() || null,
         posologia: cr.posologia?.trim() || null,
-        objetivo_clinico: cr.objetivo_clinico?.trim() || null,
+        objetivo_clinico: cr.objetivo_clinico.trim(),
       })),
       recomendacoes: validData.incluir_recomendacoes
         ? processadasRecomendacoes

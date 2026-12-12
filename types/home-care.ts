@@ -28,8 +28,8 @@ export interface HomeCareCronogramaItem {
   dia_fim?: number | null;
   fase_titulo?: string | null;
   formula_id?: string | null;
-  nome_formula: string;
-  posologia: string;
+  nome_formula?: string | null;
+  posologia?: string | null;
   objetivo_clinico: string;
 }
 
@@ -111,8 +111,8 @@ export interface SaveHomeCareFichaInput {
     dia_fim?: number | null;
     fase_titulo?: string | null;
     formula_id?: string | null;
-    nome_formula: string;
-    posologia: string;
+    nome_formula?: string | null;
+    posologia?: string | null;
     objetivo_clinico: string;
   }>;
   recomendacoes?: Array<{
@@ -140,7 +140,7 @@ export interface HomeCareModeloCronogramaItem {
   formula_id?: string | null;
   nome_formula?: string | null;
   posologia?: string | null;
-  objetivo_clinico?: string | null;
+  objetivo_clinico: string;
 }
 
 export interface HomeCareModelo {

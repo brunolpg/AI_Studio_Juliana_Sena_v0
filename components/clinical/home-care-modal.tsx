@@ -250,9 +250,9 @@ export function HomeCareModal({
                 dia_fim: normalizeDiaFim(cr.dia_fim),
                 fase_titulo: cr.fase_titulo || "",
                 formula_id: cr.formula_id || "",
-                nome_formula: cr.nome_formula,
-                posologia: cr.posologia,
-                objetivo_clinico: cr.objetivo_clinico,
+                nome_formula: cr.nome_formula || "",
+                posologia: cr.posologia || "",
+                objetivo_clinico: cr.objetivo_clinico || "",
               }))
             );
           } else {
@@ -565,21 +565,17 @@ export function HomeCareModal({
     if (cronograma.length > 0) {
       for (let i = 0; i < cronograma.length; i++) {
         const cr = cronograma[i];
+        if (!Number.isInteger(Number(cr.dia_inicio)) || Number(cr.dia_inicio) < 1) {
+          setErrorMsg(`Na linha ${i + 1} do cronograma, informe um Dia Inicial válido (>= 1).`);
+          return;
+        }
         const diaFimNormalizado = normalizeDiaFim(cr.dia_fim);
         if (diaFimNormalizado !== null && diaFimNormalizado < cr.dia_inicio) {
           setErrorMsg(`Na linha ${i + 1} do cronograma, o Dia Final deve ser maior ou igual ao Dia Inicial.`);
           return;
         }
-        if (!cr.nome_formula.trim()) {
-          setErrorMsg(`Na linha ${i + 1} do cronograma, informe o nome do produto ou fórmula.`);
-          return;
-        }
-        if (!cr.posologia.trim()) {
-          setErrorMsg(`Na linha ${i + 1} do cronograma, informe a posologia.`);
-          return;
-        }
-        if (!cr.objetivo_clinico.trim()) {
-          setErrorMsg(`Na linha ${i + 1} do cronograma, informe o objetivo clínico.`);
+        if (cr.objetivo_clinico.trim().length < 2) {
+          setErrorMsg(`Na linha ${i + 1} do cronograma, informe o objetivo clínico (mín. 2 caracteres).`);
           return;
         }
       }
@@ -633,8 +629,8 @@ export function HomeCareModal({
           dia_fim: normalizeDiaFim(cr.dia_fim),
           fase_titulo: cr.fase_titulo?.trim() || null,
           formula_id: cr.formula_id || null,
-          nome_formula: cr.nome_formula.trim(),
-          posologia: cr.posologia.trim(),
+          nome_formula: cr.nome_formula.trim() || null,
+          posologia: cr.posologia.trim() || null,
           objetivo_clinico: cr.objetivo_clinico.trim(),
         })),
         recomendacoes: incluirRecomendacoes
@@ -1348,51 +1344,53 @@ export function HomeCareModal({
                         </div>
                       </div>
 
-                      <div className="space-y-2">
+                      <div className="space-y-2.5">
                         <div>
-                          <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
-                            Nome do Produto / Fórmula *
+                          <label className="block text-[11px] font-bold text-on-surface-variant mb-1">
+                            Nome do Produto / Fórmula (Opcional)
                           </label>
                           <input
                             type="text"
                             value={item.nome_formula}
                             onChange={(e) => {
                               const val = e.target.value;
-                              setCronograma((prev) => {
-                                const copy = [...prev];
-                                copy[idx].nome_formula = val;
-                                return copy;
-                              });
+                              setCronograma((prev) =>
+                                prev.map((row, rowIdx) =>
+                                  rowIdx === idx
+                                    ? { ...row, nome_formula: val }
+                                    : row
+                                )
+                              );
                             }}
                             placeholder="Ex: Bálsamo Regenerador Dérmico 30g"
-                            required
-                            className="w-full px-3 py-1.5 rounded-xl border text-xs font-bold bg-slate-50/50 dark:bg-slate-950/50 border-slate-200 dark:border-slate-800"
+                            className="w-full min-h-[44px] px-3 py-2 rounded-md-md border text-xs font-bold bg-surface-container-lowest border-outline-variant text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
                           />
                         </div>
 
                         <div>
-                          <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
-                            Posologia e Frequência *
+                          <label className="block text-[11px] font-bold text-on-surface-variant mb-1">
+                            Posologia e Frequência (Opcional)
                           </label>
                           <input
                             type="text"
                             value={item.posologia}
                             onChange={(e) => {
                               const val = e.target.value;
-                              setCronograma((prev) => {
-                                const copy = [...prev];
-                                copy[idx].posologia = val;
-                                return copy;
-                              });
+                              setCronograma((prev) =>
+                                prev.map((row, rowIdx) =>
+                                  rowIdx === idx
+                                    ? { ...row, posologia: val }
+                                    : row
+                                )
+                              );
                             }}
                             placeholder="Ex: Aplicar camada fina 3x ao dia (manhã, tarde e noite)"
-                            required
-                            className="w-full px-3 py-1.5 rounded-xl border text-xs bg-slate-50/50 dark:bg-slate-950/50 border-slate-200 dark:border-slate-800"
+                            className="w-full min-h-[44px] px-3 py-2 rounded-md-md border text-xs bg-surface-container-lowest border-outline-variant text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
                           />
                         </div>
 
                         <div>
-                          <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
+                          <label className="block text-[11px] font-bold text-on-surface-variant mb-1">
                             Objetivo Clínico *
                           </label>
                           <input
@@ -1400,15 +1398,17 @@ export function HomeCareModal({
                             value={item.objetivo_clinico}
                             onChange={(e) => {
                               const val = e.target.value;
-                              setCronograma((prev) => {
-                                const copy = [...prev];
-                                copy[idx].objetivo_clinico = val;
-                                return copy;
-                              });
+                              setCronograma((prev) =>
+                                prev.map((row, rowIdx) =>
+                                  rowIdx === idx
+                                    ? { ...row, objetivo_clinico: val }
+                                    : row
+                                )
+                              );
                             }}
                             placeholder="Ex: Promover reepitelização acelerada e restaurar a barreira cutânea"
                             required
-                            className="w-full px-3 py-1.5 rounded-xl border text-xs bg-slate-50/50 dark:bg-slate-950/50 border-slate-200 dark:border-slate-800"
+                            className="w-full min-h-[44px] px-3 py-2 rounded-md-md border text-xs bg-surface-container-lowest border-outline-variant text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
                           />
                         </div>
                       </div>

@@ -405,46 +405,95 @@ export function PrintHomeCareModal({
                     </span>
                   </div>
 
-                  <div className="overflow-hidden rounded-md-md border border-outline-variant print-avoid-break break-inside-avoid">
-                    <table className="w-full text-left border-collapse text-xs">
-                      <thead>
-                        <tr className="bg-surface-container text-on-surface-variant border-b border-outline-variant font-bold uppercase text-[10px]">
-                          <th className="py-2.5 px-3 w-[22%]">Período</th>
-                          <th className="py-2.5 px-3 w-[43%]">Produto & Frequência</th>
-                          <th className="py-2.5 px-3 w-[35%]">Objetivo Clínico</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-outline-variant">
-                        {ficha.cronograma.map((item, idx) => (
-                          <tr key={idx} className="hover:bg-surface-container-low">
-                            <td className="py-2.5 px-3 align-top font-bold text-primary">
-                              <div>
-                                {item.dia_fim != null
-                                  ? `DIAS ${item.dia_inicio} AO ${item.dia_fim}`
-                                  : `A PARTIR DO DIA ${item.dia_inicio}`}
-                              </div>
-                              {item.fase_titulo && (
-                                <div className="text-[10px] font-semibold text-on-surface-variant mt-0.5">
-                                  {item.fase_titulo}
-                                </div>
+                  {(() => {
+                    const hasProdutoOuPosologia = ficha.cronograma.some(
+                      (item) =>
+                        Boolean(
+                          item.nome_formula?.trim() || item.posologia?.trim()
+                        )
+                    );
+
+                    return (
+                      <div className="overflow-hidden rounded-md-md border border-outline-variant print-avoid-break break-inside-avoid">
+                        <table className="w-full text-left border-collapse text-xs">
+                          <thead>
+                            <tr className="bg-surface-container text-on-surface-variant border-b border-outline-variant font-bold uppercase text-[10px]">
+                              <th
+                                className={
+                                  hasProdutoOuPosologia
+                                    ? "py-2.5 px-3 w-[22%]"
+                                    : "py-2.5 px-3 w-[28%]"
+                                }
+                              >
+                                Período
+                              </th>
+                              {hasProdutoOuPosologia && (
+                                <th className="py-2.5 px-3 w-[43%]">
+                                  Produto & Frequência
+                                </th>
                               )}
-                            </td>
-                            <td className="py-2.5 px-3 align-top">
-                              <span className="font-bold text-on-surface block">
-                                {item.nome_formula}
-                              </span>
-                              <span className="text-on-surface-variant text-[11px] block mt-0.5 leading-relaxed">
-                                {item.posologia}
-                              </span>
-                            </td>
-                            <td className="py-2.5 px-3 align-top text-on-surface-variant leading-relaxed text-[11px]">
-                              {item.objetivo_clinico}
-                            </td>
-                          </tr>
-                        ))}
-                      </tbody>
-                    </table>
-                  </div>
+                              <th
+                                className={
+                                  hasProdutoOuPosologia
+                                    ? "py-2.5 px-3 w-[35%]"
+                                    : "py-2.5 px-3 w-[72%]"
+                                }
+                              >
+                                Objetivo Clínico
+                              </th>
+                            </tr>
+                          </thead>
+                          <tbody className="divide-y divide-outline-variant">
+                            {ficha.cronograma.map((item, idx) => {
+                              const nomeFormula = item.nome_formula?.trim();
+                              const posologia = item.posologia?.trim();
+
+                              return (
+                                <tr
+                                  key={idx}
+                                  className="hover:bg-surface-container-low"
+                                >
+                                  <td className="py-2.5 px-3 align-top font-bold text-primary">
+                                    <div>
+                                      {item.dia_fim != null
+                                        ? `DIAS ${item.dia_inicio} AO ${item.dia_fim}`
+                                        : `A PARTIR DO DIA ${item.dia_inicio}`}
+                                    </div>
+                                    {item.fase_titulo?.trim() && (
+                                      <div className="text-[10px] font-semibold text-on-surface-variant mt-0.5">
+                                        {item.fase_titulo}
+                                      </div>
+                                    )}
+                                  </td>
+                                  {hasProdutoOuPosologia && (
+                                    <td className="py-2.5 px-3 align-top">
+                                      {nomeFormula && (
+                                        <span className="font-bold text-on-surface block">
+                                          {nomeFormula}
+                                        </span>
+                                      )}
+                                      {posologia && (
+                                        <span
+                                          className={`text-on-surface-variant text-[11px] block leading-relaxed ${
+                                            nomeFormula ? "mt-0.5" : ""
+                                          }`}
+                                        >
+                                          {posologia}
+                                        </span>
+                                      )}
+                                    </td>
+                                  )}
+                                  <td className="py-2.5 px-3 align-top text-on-surface-variant leading-relaxed text-[11px]">
+                                    {item.objetivo_clinico}
+                                  </td>
+                                </tr>
+                              );
+                            })}
+                          </tbody>
+                        </table>
+                      </div>
+                    );
+                  })()}
                 </div>
               )}
 
