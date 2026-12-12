@@ -332,7 +332,13 @@ export async function saveHomeCareFicha(input: SaveHomeCareFichaInput): Promise<
       cronograma: (validData.cronograma || []).map((cr, idx) => ({
         ordem: idx + 1,
         dia_inicio: cr.dia_inicio,
-        dia_fim: cr.dia_fim,
+        dia_fim:
+          cr.dia_fim !== null &&
+          cr.dia_fim !== undefined &&
+          Number.isInteger(Number(cr.dia_fim)) &&
+          Number(cr.dia_fim) >= 1
+            ? Number(cr.dia_fim)
+            : null,
         fase_titulo: cr.fase_titulo?.trim() || null,
         formula_id: cr.formula_id || null,
         nome_formula: cr.nome_formula.trim(),
@@ -429,7 +435,13 @@ export async function saveHomeCareFicha(input: SaveHomeCareFichaInput): Promise<
       ficha_id: fichaId,
       ordem: idx + 1,
       dia_inicio: cr.dia_inicio,
-      dia_fim: cr.dia_fim,
+      dia_fim:
+        cr.dia_fim !== null &&
+        cr.dia_fim !== undefined &&
+        Number.isInteger(Number(cr.dia_fim)) &&
+        Number(cr.dia_fim) >= 1
+          ? Number(cr.dia_fim)
+          : null,
       fase_titulo: cr.fase_titulo?.trim() || null,
       formula_id: cr.formula_id || null,
       nome_formula: cr.nome_formula.trim(),
@@ -603,7 +615,16 @@ export async function getPatientHomeCareFichas(pacienteId: string): Promise<Home
       return {
         ...f,
         cuidados,
-        cronograma: cronoDaFicha,
+        cronograma: cronoDaFicha.map((cr: any) => ({
+          ...cr,
+          dia_fim:
+            cr.dia_fim !== null &&
+            cr.dia_fim !== undefined &&
+            Number.isInteger(Number(cr.dia_fim)) &&
+            Number(cr.dia_fim) >= 1
+              ? Number(cr.dia_fim)
+              : null,
+        })),
         recomendacoes,
       };
     });

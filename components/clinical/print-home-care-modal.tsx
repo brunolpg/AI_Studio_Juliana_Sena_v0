@@ -419,7 +419,9 @@ export function PrintHomeCareModal({
                           <tr key={idx} className="hover:bg-surface-container-low">
                             <td className="py-2.5 px-3 align-top font-bold text-primary">
                               <div>
-                                DIAS {item.dia_inicio} AO {item.dia_fim}
+                                {item.dia_fim != null
+                                  ? `DIAS ${item.dia_inicio} AO ${item.dia_fim}`
+                                  : `A PARTIR DO DIA ${item.dia_inicio}`}
                               </div>
                               {item.fase_titulo && (
                                 <div className="text-[10px] font-semibold text-on-surface-variant mt-0.5">

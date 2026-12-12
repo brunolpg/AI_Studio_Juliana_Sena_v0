@@ -20,14 +20,16 @@ export const cronogramaItemSchema = z
     dia_fim: z
       .number({ invalid_type_error: "Dia final deve ser um número" })
       .int()
-      .min(1, "O dia final deve ser >= 1"),
+      .min(1, "O dia final deve ser >= 1")
+      .optional()
+      .nullable(),
     fase_titulo: z.string().trim().optional().nullable(),
     formula_id: z.string().uuid().optional().nullable(),
     nome_formula: z.string().trim().min(1, "O nome do produto/fórmula é obrigatório"),
     posologia: z.string().trim().min(1, "A posologia e frequência são obrigatórias"),
     objetivo_clinico: z.string().trim().min(1, "O objetivo clínico é obrigatório"),
   })
-  .refine((data) => data.dia_fim >= data.dia_inicio, {
+  .refine((data) => data.dia_fim == null || data.dia_fim >= data.dia_inicio, {
     message: "O dia final deve ser maior ou igual ao dia inicial",
     path: ["dia_fim"],
   });

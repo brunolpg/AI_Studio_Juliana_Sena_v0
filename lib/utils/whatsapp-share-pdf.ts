@@ -2162,7 +2162,11 @@ export async function generateHomeCarePdf(input: HomeCarePdfInput): Promise<File
     const headerH = 24;
 
     const preparedRows = cronograma.map((cr) => {
-      const p1 = wrapText(`DIAS ${cr.dia_inicio} AO ${cr.dia_fim}`, col1W - 14, doc.bold, 8.2);
+      const periodoTexto =
+        cr.dia_fim != null
+          ? `DIAS ${cr.dia_inicio} AO ${cr.dia_fim}`
+          : `A PARTIR DO DIA ${cr.dia_inicio}`;
+      const p1 = wrapText(periodoTexto, col1W - 14, doc.bold, 8.2);
       const p1Sub = cr.fase_titulo ? wrapText(cr.fase_titulo, col1W - 14, doc.regular, 7.6) : [];
       const p2 = wrapText(cr.nome_formula || "", col2W - 14, doc.bold, 8.8);
       const p2Sub = cr.posologia ? wrapText(cr.posologia, col2W - 14, doc.regular, 8.2) : [];

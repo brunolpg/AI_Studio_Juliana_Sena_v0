@@ -58,12 +58,20 @@ interface CuidadoFormItem {
 interface CronogramaFormItem {
   id?: string;
   dia_inicio: number;
-  dia_fim: number;
+  dia_fim: number | null;
   fase_titulo?: string;
   formula_id?: string;
   nome_formula: string;
   posologia: string;
   objetivo_clinico: string;
+}
+
+function normalizeDiaFim(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const parsed =
+    typeof value === "number" ? value : Number(String(value).trim());
+  if (!Number.isInteger(parsed) || parsed < 1) return null;
+  return parsed;
 }
 
 function getTodayISODate(): string {
@@ -226,7 +234,7 @@ export function HomeCareModal({
             setCronograma(
               initialData.cronograma.map((cr) => ({
                 dia_inicio: cr.dia_inicio,
-                dia_fim: cr.dia_fim,
+                dia_fim: normalizeDiaFim(cr.dia_fim),
                 fase_titulo: cr.fase_titulo || "",
                 formula_id: cr.formula_id || "",
                 nome_formula: cr.nome_formula,
@@ -351,25 +359,15 @@ export function HomeCareModal({
 
     if (Array.isArray(modelo.cronograma) && modelo.cronograma.length > 0) {
       setCronograma(
-        modelo.cronograma.map((cr) => {
-          const diaInicio = Number(cr.dia_inicio) || 1;
-          const parsedDiaFim =
-            cr.dia_fim !== null && cr.dia_fim !== undefined
-              ? Number(cr.dia_fim)
-              : NaN;
-          return {
-            dia_inicio: diaInicio,
-            dia_fim:
-              Number.isInteger(parsedDiaFim) && parsedDiaFim >= diaInicio
-                ? parsedDiaFim
-                : diaInicio,
-            fase_titulo: cr.fase_titulo || "",
-            formula_id: cr.formula_id || "",
-            nome_formula: cr.nome_formula || "",
-            posologia: cr.posologia || "",
-            objetivo_clinico: cr.objetivo_clinico || "",
-          };
-        })
+        modelo.cronograma.map((cr) => ({
+          dia_inicio: Number(cr.dia_inicio) || 1,
+          dia_fim: normalizeDiaFim(cr.dia_fim),
+          fase_titulo: cr.fase_titulo || "",
+          formula_id: cr.formula_id || "",
+          nome_formula: cr.nome_formula || "",
+          posologia: cr.posologia || "",
+          objetivo_clinico: cr.objetivo_clinico || "",
+        }))
       );
     } else {
       setCronograma([]);
@@ -434,14 +432,15 @@ export function HomeCareModal({
   // Handlers para o Cronograma
   const handleAddCronograma = () => {
     const lastItem = cronograma[cronograma.length - 1];
-    const nextStart = lastItem ? lastItem.dia_fim + 1 : 1;
-    const nextEnd = nextStart + (lastItem ? 6 : 2);
+    const nextStart = lastItem
+      ? (lastItem.dia_fim ?? lastItem.dia_inicio) + 1
+      : 1;
 
     setCronograma([
       ...cronograma,
       {
         dia_inicio: nextStart,
-        dia_fim: nextEnd,
+        dia_fim: null,
         fase_titulo: cronograma.length === 0 ? "Fase Inicial de Conforto" : "",
         nome_formula: "",
         posologia: "",
@@ -536,7 +535,8 @@ export function HomeCareModal({
     if (cronograma.length > 0) {
       for (let i = 0; i < cronograma.length; i++) {
         const cr = cronograma[i];
-        if (cr.dia_fim < cr.dia_inicio) {
+        const diaFimNormalizado = normalizeDiaFim(cr.dia_fim);
+        if (diaFimNormalizado !== null && diaFimNormalizado < cr.dia_inicio) {
           setErrorMsg(`Na linha ${i + 1} do cronograma, o Dia Final deve ser maior ou igual ao Dia Inicial.`);
           return;
         }
@@ -578,7 +578,7 @@ export function HomeCareModal({
         cronograma: cronograma.map((cr, i) => ({
           ordem: i + 1,
           dia_inicio: Number(cr.dia_inicio),
-          dia_fim: Number(cr.dia_fim),
+          dia_fim: normalizeDiaFim(cr.dia_fim),
           fase_titulo: cr.fase_titulo?.trim() || null,
           formula_id: cr.formula_id || null,
           nome_formula: cr.nome_formula.trim(),
@@ -1248,23 +1248,30 @@ export function HomeCareModal({
                         </div>
 
                         <div>
-                          <label className="block text-[11px] font-bold text-slate-600 dark:text-slate-400 mb-1">
-                            Dia Final *
+                          <label className="block text-[11px] font-bold text-on-surface-variant mb-1">
+                            Dia Final (Opcional)
                           </label>
                           <input
                             type="number"
                             min={1}
-                            value={item.dia_fim}
+                            value={item.dia_fim ?? ""}
                             onChange={(e) => {
-                              const val = parseInt(e.target.value) || 1;
-                              setCronograma((prev) => {
-                                const copy = [...prev];
-                                copy[idx].dia_fim = val;
-                                return copy;
-                              });
+                              const raw = e.target.value.trim();
+                              const parsed = raw ? Number.parseInt(raw, 10) : NaN;
+                              const nextVal =
+                                Number.isInteger(parsed) && parsed >= 1
+                                  ? parsed
+                                  : null;
+                              setCronograma((prev) =>
+                                prev.map((row, rowIdx) =>
+                                  rowIdx === idx
+                                    ? { ...row, dia_fim: nextVal }
+                                    : row
+                                )
+                              );
                             }}
-                            required
-                            className="w-full px-3 py-1.5 rounded-xl border text-xs bg-slate-50/50 dark:bg-slate-950/50 border-slate-200 dark:border-slate-800"
+                            placeholder="Opcional"
+                            className="w-full min-h-[44px] px-3 py-2 rounded-md-md border text-xs bg-surface-container-lowest border-outline-variant text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
                           />
                         </div>
 

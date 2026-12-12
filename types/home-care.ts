@@ -25,7 +25,7 @@ export interface HomeCareCronogramaItem {
   ficha_id?: string;
   ordem: number;
   dia_inicio: number;
-  dia_fim: number;
+  dia_fim?: number | null;
   fase_titulo?: string | null;
   formula_id?: string | null;
   nome_formula: string;
@@ -96,7 +96,7 @@ export interface SaveHomeCareFichaInput {
   cronograma: Array<{
     ordem?: number;
     dia_inicio: number;
-    dia_fim: number;
+    dia_fim?: number | null;
     fase_titulo?: string | null;
     formula_id?: string | null;
     nome_formula: string;

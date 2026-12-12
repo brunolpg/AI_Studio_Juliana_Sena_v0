@@ -201,7 +201,9 @@ export function HomeCareCards({
                           {ficha.cronograma?.map((cr, idx) => (
                             <div key={idx} className="grid grid-cols-[88px_1fr] items-baseline gap-2 text-left">
                               <span className="text-xs font-semibold text-primary shrink-0 text-left">
-                                Dias {cr.dia_inicio} ao {cr.dia_fim}
+                                {cr.dia_fim != null
+                                  ? `Dias ${cr.dia_inicio} ao ${cr.dia_fim}`
+                                  : `Dia ${cr.dia_inicio}`}
                               </span>
                               <span className="text-xs font-medium text-on-surface truncate text-left">
                                 {cr.nome_formula}
