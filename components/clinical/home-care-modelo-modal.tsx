@@ -56,12 +56,20 @@ interface DraftTopicoItem {
 interface DraftCronogramaItem {
   localId: string;
   dia_inicio: number;
-  dia_fim: number;
+  dia_fim: number | null;
   fase_titulo: string;
   formula_id: string;
   nome_formula: string;
   posologia: string;
   objetivo_clinico: string;
+}
+
+function normalizeDiaFim(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const parsed =
+    typeof value === "number" ? value : Number(String(value).trim());
+  if (!Number.isInteger(parsed) || parsed < 1) return null;
+  return parsed;
 }
 
 const DEFAULT_TITULO_PROTOCOLO =
@@ -199,7 +207,7 @@ export function HomeCareModeloModal({
           .map((cr) => ({
             localId: createLocalId(),
             dia_inicio: Number(cr.dia_inicio) || 1,
-            dia_fim: Number(cr.dia_fim) || 1,
+            dia_fim: normalizeDiaFim(cr.dia_fim),
             fase_titulo: cr.fase_titulo || "",
             formula_id: cr.formula_id || "",
             nome_formula: cr.nome_formula || "",
@@ -325,14 +333,15 @@ export function HomeCareModeloModal({
   const handleAddCronograma = () => {
     setCronograma((prev) => {
       const lastItem = prev[prev.length - 1];
-      const nextStart = lastItem ? lastItem.dia_fim + 1 : 1;
-      const nextEnd = nextStart + (lastItem ? 6 : 2);
+      const nextStart = lastItem
+        ? (lastItem.dia_fim ?? lastItem.dia_inicio) + 1
+        : 1;
       return [
         ...prev,
         {
           localId: createLocalId(),
           dia_inicio: nextStart,
-          dia_fim: nextEnd,
+          dia_fim: null,
           fase_titulo: prev.length === 0 ? "Fase Inicial de Conforto" : "",
           formula_id: "",
           nome_formula: "",
@@ -363,6 +372,14 @@ export function HomeCareModeloModal({
   };
 
   const handleSelectFormula = (localId: string, formulaId: string) => {
+    if (!formulaId) {
+      setCronograma((prev) =>
+        prev.map((item) =>
+          item.localId === localId ? { ...item, formula_id: "" } : item
+        )
+      );
+      return;
+    }
     const formula = formulas.find((f) => f.id === formulaId);
     if (!formula) return;
     setCronograma((prev) =>
@@ -549,27 +566,10 @@ export function HomeCareModeloModal({
 
     for (let i = 0; i < cronograma.length; i++) {
       const cr = cronograma[i];
-      if (cr.dia_fim < cr.dia_inicio) {
+      const diaFimNormalizado = normalizeDiaFim(cr.dia_fim);
+      if (diaFimNormalizado !== null && diaFimNormalizado < cr.dia_inicio) {
         setFormError(
           `Na etapa ${i + 1} do cronograma, o Dia Final deve ser maior ou igual ao Dia Inicial.`
-        );
-        return;
-      }
-      if (!cr.nome_formula.trim()) {
-        setFormError(
-          `Na etapa ${i + 1} do cronograma, informe o nome do produto ou fórmula.`
-        );
-        return;
-      }
-      if (!cr.posologia.trim()) {
-        setFormError(
-          `Na etapa ${i + 1} do cronograma, informe a posologia e frequência.`
-        );
-        return;
-      }
-      if (!cr.objetivo_clinico.trim()) {
-        setFormError(
-          `Na etapa ${i + 1} do cronograma, informe o objetivo clínico.`
         );
         return;
       }
@@ -620,12 +620,12 @@ export function HomeCareModeloModal({
       cronograma: cronograma.map((cr, idx) => ({
         ordem: idx + 1,
         dia_inicio: Number(cr.dia_inicio),
-        dia_fim: Number(cr.dia_fim),
+        dia_fim: normalizeDiaFim(cr.dia_fim),
         fase_titulo: cr.fase_titulo.trim() || null,
         formula_id: cr.formula_id || null,
-        nome_formula: cr.nome_formula.trim(),
-        posologia: cr.posologia.trim(),
-        objetivo_clinico: cr.objetivo_clinico.trim(),
+        nome_formula: cr.nome_formula.trim() || null,
+        posologia: cr.posologia.trim() || null,
+        objetivo_clinico: cr.objetivo_clinico.trim() || null,
       })),
       recomendacoes: validRecomendacoes.map((r, idx) => ({
         topico_id: r.topico_id || null,
@@ -1127,13 +1127,13 @@ export function HomeCareModeloModal({
             </div>
           </div>
 
-          {/* CRONOGRAMA DE USO (OPCIONAL) */}
+          {/* CRONOGRAMA (OPCIONAL) */}
           <div className="space-y-3.5 pt-1">
             <div className="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-outline-variant">
               <div className="flex items-center gap-2">
                 <span className="w-2.5 h-2.5 rounded-md-full bg-success shrink-0" />
                 <h4 className="text-xs sm:text-sm font-bold text-on-surface uppercase tracking-wider">
-                  Cronograma de Uso{" "}
+                  Cronograma{" "}
                   {cronograma.length > 0
                     ? `(${cronograma.length} ${
                         cronograma.length === 1 ? "etapa" : "etapas"
@@ -1176,7 +1176,7 @@ export function HomeCareModeloModal({
                       Nenhuma etapa de cronograma cadastrada neste modelo
                     </span>
                     <span className="text-[11px] text-on-surface-variant block">
-                      Adicione etapas sequenciais de uso de fórmulas se este protocolo incluir cronograma.
+                      Adicione etapas sequenciais por dias, fases ou orientações se este protocolo incluir cronograma.
                     </span>
                   </div>
                 </div>
@@ -1280,21 +1280,31 @@ export function HomeCareModeloModal({
 
                       <div className="space-y-1">
                         <label className="text-xs font-semibold text-on-surface block">
-                          Dia Final *
+                          Dia Final (Opcional)
                         </label>
                         <input
                           type="number"
                           min={1}
-                          value={item.dia_fim}
-                          onChange={(e) =>
+                          value={item.dia_fim ?? ""}
+                          onChange={(e) => {
+                            const raw = e.target.value.trim();
+                            if (!raw) {
+                              handleUpdateCronogramaField(
+                                item.localId,
+                                "dia_fim",
+                                null
+                              );
+                              return;
+                            }
+                            const parsed = Number.parseInt(raw, 10);
                             handleUpdateCronogramaField(
                               item.localId,
                               "dia_fim",
-                              parseInt(e.target.value, 10) || 1
-                            )
-                          }
-                          required
-                          className="w-full min-h-[44px] px-3 py-2 rounded-md-md border text-xs sm:text-sm bg-surface-container-lowest border-outline-variant text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
+                              Number.isNaN(parsed) ? null : parsed
+                            );
+                          }}
+                          placeholder="Opcional"
+                          className="w-full min-h-[44px] px-3 py-2 rounded-md-md border text-xs sm:text-sm bg-surface-container-lowest border-outline-variant text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
                         />
                       </div>
 
@@ -1321,7 +1331,7 @@ export function HomeCareModeloModal({
                     <div className="space-y-2.5">
                       <div className="space-y-1">
                         <label className="text-xs font-semibold text-on-surface block">
-                          Nome do Produto / Fórmula *
+                          Nome do Produto / Fórmula (Opcional)
                         </label>
                         <input
                           type="text"
@@ -1334,14 +1344,13 @@ export function HomeCareModeloModal({
                             )
                           }
                           placeholder="Ex: Bálsamo Regenerador Dérmico 30g"
-                          required
                           className="w-full min-h-[44px] px-3.5 py-2 rounded-md-md border text-xs sm:text-sm font-semibold bg-surface-container-lowest border-outline-variant text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
                         />
                       </div>
 
                       <div className="space-y-1">
                         <label className="text-xs font-semibold text-on-surface block">
-                          Posologia e Frequência *
+                          Posologia e Frequência (Opcional)
                         </label>
                         <input
                           type="text"
@@ -1354,14 +1363,13 @@ export function HomeCareModeloModal({
                             )
                           }
                           placeholder="Ex: Aplicar camada fina 3x ao dia (manhã, tarde e noite)"
-                          required
                           className="w-full min-h-[44px] px-3.5 py-2 rounded-md-md border text-xs sm:text-sm bg-surface-container-lowest border-outline-variant text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
                         />
                       </div>
 
                       <div className="space-y-1">
                         <label className="text-xs font-semibold text-on-surface block">
-                          Objetivo Clínico *
+                          Objetivo Clínico (Opcional)
                         </label>
                         <input
                           type="text"
@@ -1374,7 +1382,6 @@ export function HomeCareModeloModal({
                             )
                           }
                           placeholder="Ex: Promover reepitelização acelerada e restaurar a barreira cutânea"
-                          required
                           className="w-full min-h-[44px] px-3.5 py-2 rounded-md-md border text-xs sm:text-sm bg-surface-container-lowest border-outline-variant text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
                         />
                       </div>

@@ -351,15 +351,25 @@ export function HomeCareModal({
 
     if (Array.isArray(modelo.cronograma) && modelo.cronograma.length > 0) {
       setCronograma(
-        modelo.cronograma.map((cr) => ({
-          dia_inicio: Number(cr.dia_inicio) || 1,
-          dia_fim: Number(cr.dia_fim) || 1,
-          fase_titulo: cr.fase_titulo || "",
-          formula_id: cr.formula_id || "",
-          nome_formula: cr.nome_formula || "",
-          posologia: cr.posologia || "",
-          objetivo_clinico: cr.objetivo_clinico || "",
-        }))
+        modelo.cronograma.map((cr) => {
+          const diaInicio = Number(cr.dia_inicio) || 1;
+          const parsedDiaFim =
+            cr.dia_fim !== null && cr.dia_fim !== undefined
+              ? Number(cr.dia_fim)
+              : NaN;
+          return {
+            dia_inicio: diaInicio,
+            dia_fim:
+              Number.isInteger(parsedDiaFim) && parsedDiaFim >= diaInicio
+                ? parsedDiaFim
+                : diaInicio,
+            fase_titulo: cr.fase_titulo || "",
+            formula_id: cr.formula_id || "",
+            nome_formula: cr.nome_formula || "",
+            posologia: cr.posologia || "",
+            objetivo_clinico: cr.objetivo_clinico || "",
+          };
+        })
       );
     } else {
       setCronograma([]);

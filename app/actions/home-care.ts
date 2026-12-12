@@ -828,12 +828,12 @@ export async function saveHomeCareModelo(
       cronograma: (validData.cronograma || []).map((cr, idx) => ({
         ordem: idx + 1,
         dia_inicio: cr.dia_inicio,
-        dia_fim: cr.dia_fim,
+        dia_fim: cr.dia_fim ?? null,
         fase_titulo: cr.fase_titulo?.trim() || null,
         formula_id: cr.formula_id || null,
-        nome_formula: cr.nome_formula.trim(),
-        posologia: cr.posologia.trim(),
-        objetivo_clinico: cr.objetivo_clinico.trim(),
+        nome_formula: cr.nome_formula?.trim() || null,
+        posologia: cr.posologia?.trim() || null,
+        objetivo_clinico: cr.objetivo_clinico?.trim() || null,
       })),
       recomendacoes: validData.incluir_recomendacoes
         ? processadasRecomendacoes

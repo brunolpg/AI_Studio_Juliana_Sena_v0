@@ -118,6 +118,19 @@ export interface HomeCareModeloTopicoItem {
   ordem?: number;
 }
 
+export interface HomeCareModeloCronogramaItem {
+  id?: string;
+  ficha_id?: string;
+  ordem?: number;
+  dia_inicio: number;
+  dia_fim?: number | null;
+  fase_titulo?: string | null;
+  formula_id?: string | null;
+  nome_formula?: string | null;
+  posologia?: string | null;
+  objetivo_clinico?: string | null;
+}
+
 export interface HomeCareModelo {
   id: string;
   nome: string;
@@ -127,7 +140,7 @@ export interface HomeCareModelo {
   atencao_critica_texto?: string | null;
   incluir_recomendacoes: boolean;
   cuidados: HomeCareModeloTopicoItem[];
-  cronograma: HomeCareCronogramaItem[];
+  cronograma: HomeCareModeloCronogramaItem[];
   recomendacoes: HomeCareModeloTopicoItem[];
   profissional?: string | null;
   ativo: boolean;
@@ -145,7 +158,7 @@ export interface SaveHomeCareModeloInput {
   atencao_critica_texto?: string | null;
   incluir_recomendacoes?: boolean;
   cuidados: HomeCareModeloTopicoItem[];
-  cronograma?: Array<Omit<HomeCareCronogramaItem, "ordem"> & { ordem?: number }>;
+  cronograma?: HomeCareModeloCronogramaItem[];
   recomendacoes?: HomeCareModeloTopicoItem[];
   profissional?: string | null;
 }

@@ -32,6 +32,30 @@ export const cronogramaItemSchema = z
     path: ["dia_fim"],
   });
 
+export const modeloCronogramaItemSchema = z
+  .object({
+    ordem: z.number().int().optional(),
+    dia_inicio: z
+      .number({ invalid_type_error: "Dia de início deve ser um número" })
+      .int()
+      .min(1, "O dia inicial deve ser >= 1"),
+    dia_fim: z
+      .number({ invalid_type_error: "Dia final deve ser um número" })
+      .int()
+      .min(1, "O dia final deve ser >= 1")
+      .optional()
+      .nullable(),
+    fase_titulo: z.string().trim().optional().nullable(),
+    formula_id: z.string().uuid().optional().nullable(),
+    nome_formula: z.string().trim().optional().nullable(),
+    posologia: z.string().trim().optional().nullable(),
+    objetivo_clinico: z.string().trim().optional().nullable(),
+  })
+  .refine((data) => data.dia_fim == null || data.dia_fim >= data.dia_inicio, {
+    message: "O dia final deve ser maior ou igual ao dia inicial",
+    path: ["dia_fim"],
+  });
+
 export const homeCareFichaSchema = z.object({
   id: z.string().uuid().optional(),
   paciente_id: z.string().uuid("Paciente é obrigatório"),
@@ -74,13 +98,14 @@ export const homeCareModeloSchema = z.object({
   cuidados: z
     .array(topicoItemSchema)
     .min(1, "É obrigatório incluir ao menos 1 item no grupo de Cuidados"),
-  cronograma: z.array(cronogramaItemSchema).default([]),
+  cronograma: z.array(modeloCronogramaItemSchema).default([]),
   recomendacoes: z.array(topicoItemSchema).optional().default([]),
   profissional: z.string().trim().optional().nullable().default("Dra. Juliana Sena"),
 });
 
 export type TopicoItemInput = z.infer<typeof topicoItemSchema>;
 export type CronogramaItemInput = z.infer<typeof cronogramaItemSchema>;
+export type ModeloCronogramaItemInput = z.infer<typeof modeloCronogramaItemSchema>;
 export type HomeCareFichaInput = z.infer<typeof homeCareFichaSchema>;
 export type HomeCareModeloInput = z.infer<typeof homeCareModeloSchema>;
 
