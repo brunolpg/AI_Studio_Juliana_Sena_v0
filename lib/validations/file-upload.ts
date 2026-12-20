@@ -29,3 +29,10 @@ export function validateMultipleFiles(
   }
   return { valid: true, invalidFiles: [] };
 }
+
+export {
+  isSafeStorageUrlOrPath,
+  safeStorageUrlOrPathSchema,
+  safeOptionalStorageUrlOrPathSchema,
+  safeStorageArraySchema,
+} from "@/lib/validations/storage-url";

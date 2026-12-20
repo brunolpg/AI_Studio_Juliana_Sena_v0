@@ -1,4 +1,12 @@
-import crypto from "crypto";
+import "server-only";
+import crypto from "node:crypto";
+
+export type SigningAlgorithm = "RS256" | "HS256";
+
+export interface SignedHashResult {
+  assinatura: string;
+  algoritmo: SigningAlgorithm;
+}
 
 /**
  * Ordena recursivamente as chaves de um objeto/array para gerar
@@ -33,66 +41,80 @@ export function gerarHashSha256(canonicalStr: string): string {
   return crypto.createHash("sha256").update(canonicalStr, "utf8").digest("hex");
 }
 
-// Chave RSA privada em memória para fallback resiliente em ambiente local/testes
-let localFallbackPrivateKeyPem: string | null = null;
+function normalizePem(rawPem: string): string {
+  return rawPem.replace(/\\n/g, "\n").replace(/^"|"$/g, "").trim();
+}
 
-function getFallbackPrivateKeyPem(): string {
-  if (!localFallbackPrivateKeyPem) {
-    try {
-      const { privateKey } = crypto.generateKeyPairSync("rsa", {
-        modulusLength: 2048,
-        publicKeyEncoding: { type: "spki", format: "pem" },
-        privateKeyEncoding: { type: "pkcs8", format: "pem" },
-      });
-      localFallbackPrivateKeyPem = privateKey;
-    } catch (err) {
-      console.warn("Falha ao gerar chave RSA privada em memória:", err);
-      localFallbackPrivateKeyPem = "FALLBACK_KEY";
-    }
-  }
-  return localFallbackPrivateKeyPem;
+function isRsaPrivateKeyPem(pem: string): boolean {
+  return (
+    pem.includes("BEGIN PRIVATE KEY") ||
+    pem.includes("BEGIN RSA PRIVATE KEY")
+  );
 }
 
 /**
- * Assina o hash SHA-256 usando algoritmo RS256 (RSA-SHA256) retornando a assinatura em Base64.
- * Caso a variável de ambiente CLINICA_PRIVATE_KEY não esteja configurada,
- * utiliza chave RSA local gerada em memória ou HMAC de fallback para resiliência total.
+ * Assina o hash SHA-256 exigindo chave configurada no servidor:
+ * - CLINICA_PRIVATE_KEY (PEM RSA) => algoritmo "RS256"
+ * - CLINICAL_SIGNING_SECRET (>= 32 bytes) => algoritmo "HS256"
+ * Lança erro explícito caso nenhuma chave válida esteja configurada.
  */
-export function assinarHash(hash: string, privateKeyPem?: string): string {
-  const keyToUse = privateKeyPem || process.env.CLINICA_PRIVATE_KEY || getFallbackPrivateKeyPem();
+export function assinarHash(hash: string, privateKeyPem?: string): SignedHashResult {
+  const configuredPem = (privateKeyPem || process.env.CLINICA_PRIVATE_KEY || "").trim();
 
-  try {
-    if (keyToUse.includes("BEGIN PRIVATE KEY") || keyToUse.includes("BEGIN RSA PRIVATE KEY")) {
-      const signer = crypto.createSign("SHA256");
-      signer.update(hash);
-      signer.end();
-      return signer.sign(keyToUse, "base64");
+  if (configuredPem) {
+    const formattedPem = normalizePem(configuredPem);
+    if (!isRsaPrivateKeyPem(formattedPem)) {
+      throw new Error(
+        "CLINICA_PRIVATE_KEY inválida: forneça uma chave privada RSA em formato PEM."
+      );
     }
 
-    // Fallback HMAC se a chave não for um PEM RSA válido
-    return crypto
-      .createHmac("sha256", keyToUse)
-      .update(hash)
-      .digest("base64");
-  } catch (err) {
-    console.warn("Erro ao assinar com chave RSA, aplicando HMAC fallback:", err);
-    return crypto
-      .createHmac("sha256", "CLINICA_ESTETICA_REGENERATIVA_SECRET_KEY")
-      .update(hash)
-      .digest("base64");
+    const signer = crypto.createSign("SHA256");
+    signer.update(hash, "utf8");
+    signer.end();
+    const assinatura = signer.sign(formattedPem, "base64");
+
+    return {
+      assinatura,
+      algoritmo: "RS256",
+    };
   }
+
+  const hmacSecret = (process.env.CLINICAL_SIGNING_SECRET || "").trim();
+  if (hmacSecret) {
+    if (Buffer.byteLength(hmacSecret, "utf8") < 32) {
+      throw new Error(
+        "CLINICAL_SIGNING_SECRET inválida: o segredo deve conter no mínimo 32 bytes."
+      );
+    }
+
+    const assinatura = crypto
+      .createHmac("sha256", hmacSecret)
+      .update(hash, "utf8")
+      .digest("base64");
+
+    return {
+      assinatura,
+      algoritmo: "HS256",
+    };
+  }
+
+  const envLabel = process.env.NODE_ENV === "production" ? "em produção" : "no servidor";
+  throw new Error(
+    `Assinatura clínica indisponível ${envLabel}: configure CLINICA_PRIVATE_KEY (PEM RSA para RS256) ou CLINICAL_SIGNING_SECRET (mínimo 32 bytes para HS256).`
+  );
 }
 
 export interface SignedPayloadResult {
   payloadCanonicoStr: string;
   payloadHash: string;
   assinatura: string;
-  algoritmo: "RS256";
+  algoritmo: SigningAlgorithm;
   assinadoEm: string;
 }
 
 /**
- * Gera o payload canônico, calcula o hash SHA-256 e produz a assinatura digital.
+ * Gera o payload canônico, calcula o hash SHA-256 e produz a assinatura digital autenticada.
  */
 export function assinarPayloadSOAP(payload: Record<string, any>): SignedPayloadResult {
   const assinadoEm = payload.assinado_em || new Date().toISOString();
@@ -103,13 +125,13 @@ export function assinarPayloadSOAP(payload: Record<string, any>): SignedPayloadR
 
   const payloadCanonicoStr = canonicalizeJson(completePayload);
   const payloadHash = gerarHashSha256(payloadCanonicoStr);
-  const assinatura = assinarHash(payloadHash);
+  const { assinatura, algoritmo } = assinarHash(payloadHash);
 
   return {
     payloadCanonicoStr,
     payloadHash,
     assinatura,
-    algoritmo: "RS256",
+    algoritmo,
     assinadoEm,
   };
 }

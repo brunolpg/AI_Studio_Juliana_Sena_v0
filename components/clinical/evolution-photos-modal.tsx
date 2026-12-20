@@ -42,96 +42,89 @@ export const hasValidClinicalPhoto = (fotos?: string[] | null): boolean => {
   return fotos.some((foto) => !isInvalidStorageUrl(foto));
 };
 
-// 2. Normalização das URLs das Fotografias do Supabase (sem fallbacks aleatórios de terceiros)
-export const resolvePhotoUrl = (rawUrl?: string | null, _index = 0): string => {
+const UUID_SEGMENT_REGEX =
+  /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/i;
+
+function extractClientIdFromStorageRef(
+  rawUrl: string,
+  bucket: "prontuarios-fotos" | "prontuarios-documentos"
+): string | null {
+  const withoutQuery = rawUrl.split("?")[0].split("#")[0];
+  const bucketMarker = `/${bucket}/`;
+  const idx = withoutQuery.indexOf(bucketMarker);
+  const relative = idx >= 0
+    ? withoutQuery.slice(idx + bucketMarker.length)
+    : withoutQuery.replace(new RegExp(`^(\\.\\/|\\/)+(${bucket}\\/)?`), "");
+
+  const firstSegment = relative.split("/").filter(Boolean)[0] || "";
+  return UUID_SEGMENT_REGEX.test(firstSegment) ? firstSegment : null;
+}
+
+function buildPrivateAttachmentProxyUrl(
+  bucket: "prontuarios-fotos" | "prontuarios-documentos",
+  rawUrl: string,
+  explicitClientId?: string | null
+): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed || isInvalidStorageUrl(trimmed)) return "";
+  if (trimmed.startsWith("/api/clinical/attachments?")) return trimmed;
+  if (/^(javascript|data|vbscript):/i.test(trimmed)) return "";
+
+  const clientId =
+    explicitClientId && UUID_SEGMENT_REGEX.test(explicitClientId)
+      ? explicitClientId
+      : extractClientIdFromStorageRef(trimmed, bucket);
+
+  if (!clientId) return "";
+
+  return `/api/clinical/attachments?bucket=${encodeURIComponent(
+    bucket
+  )}&clientId=${encodeURIComponent(clientId)}&url=${encodeURIComponent(trimmed)}`;
+}
+
+// 2. Normalização segura das URLs das Fotografias via endpoint autenticado de Signed URL
+export const resolvePhotoUrl = (
+  rawUrl?: string | null,
+  clientIdOrIndex?: string | number
+): string => {
   if (!rawUrl || typeof rawUrl !== "string") return "";
   const trimmed = rawUrl.trim();
   if (!trimmed || isInvalidStorageUrl(trimmed)) {
     return "";
   }
 
-  // 1. URLs com blob local ou data URI legítimas
-  if (trimmed.startsWith("blob:") || trimmed.startsWith("data:")) {
+  // Previews locais temporários (upload em andamento)
+  if (trimmed.startsWith("blob:")) {
     return trimmed;
   }
 
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
+  const explicitClientId =
+    typeof clientIdOrIndex === "string" ? clientIdOrIndex : undefined;
 
-  // 2. URLs absolutas (HTTP/HTTPS)
-  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-    if (trimmed.includes("/storage/v1/object/public/")) {
-      if (trimmed.includes("localhost:54321") || trimmed.includes(".local")) {
-        if (!supabaseUrl) return "";
-        const pathAfter = trimmed.split("/storage/v1/object/public/")[1];
-        return `${supabaseUrl}/storage/v1/object/public/${pathAfter}`;
-      }
-    }
-    return trimmed;
-  }
-
-  // 3. Caminho relativo dentro do bucket prontuarios-fotos
-  if (!supabaseUrl) return "";
-  const cleanPath = trimmed.replace(/^(\.\/|\/)+/, "");
-  if (cleanPath.startsWith("prontuarios-fotos/")) {
-    return `${supabaseUrl}/storage/v1/object/public/${cleanPath}`;
-  }
-
-  return `${supabaseUrl}/storage/v1/object/public/prontuarios-fotos/${cleanPath}`;
+  return buildPrivateAttachmentProxyUrl("prontuarios-fotos", trimmed, explicitClientId);
 };
 
-// Normalização segura de URLs de exames/laudos do bucket prontuarios-documentos
-export const resolveExamUrl = (rawUrl?: string | null): string => {
+// Normalização segura de URLs de exames/laudos via endpoint autenticado de Signed URL
+export const resolveExamUrl = (
+  rawUrl?: string | null,
+  clientId?: string | null
+): string => {
   if (!rawUrl || typeof rawUrl !== "string") return "";
   const trimmed = rawUrl.trim();
   if (!trimmed || isInvalidStorageUrl(trimmed)) {
     return "";
   }
 
-  // Bloqueia esquemas potencialmente inseguros em links clicáveis
   if (/^(javascript|data|vbscript):/i.test(trimmed)) {
     return "";
   }
 
-  const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL || "";
-
-  if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
-    if (trimmed.includes("/storage/v1/object/public/")) {
-      if (trimmed.includes("localhost:54321") || trimmed.includes(".local")) {
-        if (!supabaseUrl) return "";
-        const pathAfter = trimmed.split("/storage/v1/object/public/")[1];
-        return `${supabaseUrl}/storage/v1/object/public/${pathAfter}`;
-      }
-    }
-    return trimmed;
-  }
-
-  if (!supabaseUrl) return "";
-  const cleanPath = trimmed.replace(/^(\.\/|\/)+/, "");
-  if (cleanPath.startsWith("prontuarios-documentos/")) {
-    return `${supabaseUrl}/storage/v1/object/public/${cleanPath}`;
-  }
-
-  return `${supabaseUrl}/storage/v1/object/public/prontuarios-documentos/${cleanPath}`;
+  return buildPrivateAttachmentProxyUrl("prontuarios-documentos", trimmed, clientId);
 };
 
-// Constrói href seguro para abertura de exames em nova aba (suporta buckets públicos e privados via signed URL)
+// Constrói href seguro para abertura de exames em nova aba (somente via signed URL autorizada)
 export const buildExamViewerHref = (rawUrl?: string | null, clientId?: string | null): string => {
-  if (!rawUrl || typeof rawUrl !== "string") return "";
-  const trimmed = rawUrl.trim();
-  if (!trimmed || isInvalidStorageUrl(trimmed)) return "";
-  if (/^(javascript|data|vbscript):/i.test(trimmed)) return "";
-
-  const isSupabaseDocumentRef =
-    trimmed.includes("/prontuarios-documentos/") ||
-    (!trimmed.startsWith("http://") && !trimmed.startsWith("https://"));
-
-  if (clientId && isSupabaseDocumentRef) {
-    return `/api/clinical/attachments?bucket=prontuarios-documentos&clientId=${encodeURIComponent(
-      clientId
-    )}&url=${encodeURIComponent(trimmed)}`;
-  }
-
-  return resolveExamUrl(trimmed);
+  return resolveExamUrl(rawUrl, clientId);
 };
 
 // Extrai nome de arquivo legível a partir de URL ou path do Storage (removendo prefixo de timestamp)

@@ -56,20 +56,14 @@ export async function loginAction(rawInput: unknown): Promise<AuthResponse> {
       .eq("id", data.user.id)
       .maybeSingle();
 
-    let rawRole = profile?.role;
-    let role: UserRole;
-    if (rawRole) {
-      const normalized = String(rawRole).toLowerCase().trim();
-      role = normalized === "profissional"
+    const rawRole = profile?.role;
+    const normalized = String(rawRole || "").toLowerCase().trim();
+    const role: UserRole =
+      normalized === "profissional"
         ? "profissional"
         : normalized === "admin" || normalized === "administrador"
         ? "administrador"
         : "paciente";
-    } else {
-      role = (email.toLowerCase() === "brunolpg@gmail.com" || email.toLowerCase().includes("admin"))
-        ? "administrador"
-        : "paciente";
-    }
 
     const name = profile?.nome || data.user.user_metadata?.full_name || email.split("@")[0];
 
@@ -117,7 +111,8 @@ export async function registerAction(rawInput: unknown): Promise<AuthResponse> {
         message: "Por favor, preencha todos os campos corretamente.",
       };
     }
-    const { name, email, password, role, estado, cidade } = parseResult.data;
+    // Ignora qualquer role enviada pelo cliente e não grava role em user_metadata
+    const { name, email, password, estado, cidade } = parseResult.data;
     const supabase = await createClient();
     if (!supabase) {
       return {
@@ -134,7 +129,6 @@ export async function registerAction(rawInput: unknown): Promise<AuthResponse> {
       options: {
         data: {
           full_name: name,
-          role: assignedRole,
           estado: estado || "BA",
           cidade: cidade || "Salvador",
         },
@@ -228,21 +222,15 @@ export async function getCurrentUserAction(): Promise<User | null> {
       .eq("id", authUser.id)
       .maybeSingle();
 
-    // Prioriza o perfil da base de dados; se vier nulo ou pendente, confere o e-mail administrativo
-    let rawRole = profile?.role;
-    let role: UserRole;
-    if (rawRole) {
-      const normalized = String(rawRole).toLowerCase().trim();
-      role = normalized === "profissional"
+    // Fonte única de verdade: public.profiles.role (fallback estrito para 'paciente')
+    const rawRole = profile?.role;
+    const normalized = String(rawRole || "").toLowerCase().trim();
+    const role: UserRole =
+      normalized === "profissional"
         ? "profissional"
         : normalized === "admin" || normalized === "administrador"
         ? "administrador"
         : "paciente";
-    } else {
-      role = (authUser.email?.toLowerCase() === "brunolpg@gmail.com" || authUser.email?.toLowerCase().includes("admin"))
-        ? "administrador" 
-        : "paciente";
-    }
 
     const name = profile?.nome || authUser.user_metadata?.full_name || authUser.email?.split("@")[0] || "Usuário";
 

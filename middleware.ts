@@ -38,13 +38,20 @@ export async function middleware(request: NextRequest) {
 
   const pathname = request.nextUrl.pathname;
 
+  const isPrivateRoute =
+    pathname.startsWith("/dashboard") ||
+    pathname.startsWith("/patients") ||
+    pathname.startsWith("/clinical") ||
+    pathname.startsWith("/appointments") ||
+    pathname.startsWith("/formulas") ||
+    pathname.startsWith("/pops") ||
+    pathname.startsWith("/termos");
+
   if (!user) {
-    if (
-      pathname.startsWith("/patients") ||
-      pathname.startsWith("/clinical") ||
-      pathname.startsWith("/dashboard")
-    ) {
-      return NextResponse.redirect(new URL("/", request.url));
+    if (isPrivateRoute) {
+      const loginUrl = new URL("/login", request.url);
+      loginUrl.searchParams.set("redirect", pathname);
+      return NextResponse.redirect(loginUrl);
     }
     return response;
   }
@@ -55,24 +62,24 @@ export async function middleware(request: NextRequest) {
     .eq("id", user.id)
     .maybeSingle();
 
-  let role = String(profile?.role || "").toLowerCase().trim();
-  if (!role) {
-    const email = (user.email || "").toLowerCase();
-    role =
-      email === "brunolpg@gmail.com" || email.includes("admin")
-        ? "administrador"
-        : "paciente";
-  }
+  const normalizedRole = String(profile?.role || "").toLowerCase().trim();
+  const role =
+    normalizedRole === "profissional"
+      ? "profissional"
+      : normalizedRole === "administrador" || normalizedRole === "admin"
+      ? "administrador"
+      : "paciente";
 
-  // Paciente autenticado é mantido no portal inicial (/)
+  // Paciente autenticado é bloqueado em todas as rotas exclusivas de staff
   if (role === "paciente") {
-    if (
-      pathname.startsWith("/patients") ||
-      pathname.startsWith("/clinical") ||
-      pathname.startsWith("/appointments") ||
+    const isStaffOnlyRoute =
       pathname.startsWith("/dashboard") ||
-      pathname.startsWith("/pops")
-    ) {
+      pathname.startsWith("/patients") ||
+      pathname.startsWith("/formulas") ||
+      pathname.startsWith("/pops") ||
+      pathname.startsWith("/termos");
+
+    if (isStaffOnlyRoute) {
       return NextResponse.redirect(new URL("/", request.url));
     }
   }
@@ -82,10 +89,12 @@ export async function middleware(request: NextRequest) {
 
 export const config = {
   matcher: [
+    "/dashboard/:path*",
     "/patients/:path*",
     "/clinical/:path*",
-    "/dashboard/:path*",
     "/appointments/:path*",
+    "/formulas/:path*",
     "/pops/:path*",
+    "/termos/:path*",
   ],
 };

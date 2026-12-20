@@ -316,18 +316,17 @@ function AppointmentFormModalContent({
         return;
       }
 
-      // 2. Busca direta no Supabase na tabela 'pacientes' para obter o ID da ficha clínica
+      // 2. Busca direta no Supabase na tabela 'pacientes' apenas por user_id e registro ativo
       try {
         const supabase = getSupabaseClient();
-        if (supabase && (userEmail || userId)) {
-          let query = supabase.from("pacientes").select("id, nome, cpf, email, telefone, user_id");
-          if (userId) {
-            query = query.or(`user_id.eq.${userId},email.ilike.${userEmail}`);
-          } else {
-            query = query.ilike("email", userEmail);
-          }
+        if (supabase && userId) {
+          const { data: dbPatient, error } = await supabase
+            .from("pacientes")
+            .select("id, nome, cpf, email, telefone, user_id")
+            .eq("user_id", userId)
+            .is("deleted_at", null)
+            .maybeSingle();
 
-          const { data: dbPatient, error } = await query.maybeSingle();
           if (!error && dbPatient && !isCancelled) {
             setSelectedPatient(dbPatient as SelectablePatient);
           }
@@ -734,34 +733,34 @@ function AppointmentFormModalContent({
     try {
       let uploadedReceiptUrl: string | null = null;
 
-      // Upload do comprovante de pagamento no Supabase Storage caso anexado
-      if (receiptFile) {
+      // Upload autenticado do comprovante no bucket privado (armazena apenas o path relativo)
+      if (receiptFile && selectedPatient?.id) {
         setIsUploadingReceipt(true);
-        const supabase = getSupabaseClient();
-        if (supabase) {
-          const fileToUpload = await compressReceiptFile(receiptFile, {
-            maxWidth: 1200,
-            quality: 0.80,
-          });
-          const fileExt = fileToUpload.name.split(".").pop() || "png";
-          const cleanFileName = `${Date.now()}_${Math.random().toString(36).substring(7)}.${fileExt}`;
-          const filePath = `comprovantes/${cleanFileName}`;
+        const fileToUpload = await compressReceiptFile(receiptFile, {
+          maxWidth: 1200,
+          quality: 0.80,
+        });
+        const formData = new FormData();
+        formData.append("file", fileToUpload);
+        formData.append("bucket", "comprovantes-pagamento");
+        formData.append("clientId", selectedPatient.id);
 
-          const { data: uploadData, error: uploadError } = await supabase.storage
-            .from("comprovantes-pagamento")
-            .upload(filePath, fileToUpload, {
-              cacheControl: "3600",
-              upsert: false,
-            });
-
-          if (uploadError) {
-            console.error("Erro no upload do comprovante:", uploadError.message);
-          } else if (uploadData) {
-            const { data: publicUrlData } = supabase.storage
-              .from("comprovantes-pagamento")
-              .getPublicUrl(filePath);
-            uploadedReceiptUrl = publicUrlData?.publicUrl || null;
-          }
+        const uploadRes = await fetch("/api/clinical/attachments", {
+          method: "POST",
+          body: formData,
+          credentials: "same-origin",
+        });
+        const uploadPayload = await uploadRes.json().catch(() => null);
+        if (uploadRes.ok && uploadPayload?.success) {
+          uploadedReceiptUrl =
+            (typeof uploadPayload.path === "string" && uploadPayload.path.trim()) ||
+            (typeof uploadPayload.url === "string" && uploadPayload.url.trim()) ||
+            null;
+        } else {
+          console.error(
+            "Erro no upload do comprovante:",
+            uploadPayload?.message || "Falha ao enviar comprovante."
+          );
         }
         setIsUploadingReceipt(false);
       }

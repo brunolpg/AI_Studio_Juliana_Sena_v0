@@ -107,7 +107,13 @@ export function MedicalHistoryModal({
   const [fotosPreviews, setFotosPreviews] = useState<{ file?: File; url: string }[]>([]);
 
   useEffect(() => {
-    const existingPreviews = fotosUrls.map((url) => ({ url }));
+    const existingPreviews = fotosUrls.map((url) => ({
+      url: url.startsWith("blob:") || url.startsWith("/api/clinical/attachments?")
+        ? url
+        : `/api/clinical/attachments?bucket=prontuarios-fotos&clientId=${encodeURIComponent(
+            client.id
+          )}&url=${encodeURIComponent(url)}`,
+    }));
     const filePreviews = fotosFiles.map((file) => ({
       file,
       url: URL.createObjectURL(file),
@@ -118,37 +124,33 @@ export function MedicalHistoryModal({
     return () => {
       filePreviews.forEach((p) => URL.revokeObjectURL(p.url));
     };
-  }, [fotosFiles, fotosUrls]);
+  }, [fotosFiles, fotosUrls, client.id]);
 
   const uploadToSupabase = async (bucket: string, folder: string, file: File): Promise<string> => {
-    try {
-      const supabase = getSupabaseClient();
-      if (!supabase) throw new Error("Supabase não configurado.");
+    const formData = new FormData();
+    formData.append("file", file);
+    formData.append("bucket", bucket);
+    formData.append("clientId", folder);
 
-      try {
-        await supabase.storage.createBucket(bucket, { public: true });
-      } catch (e) {
-        // Ignora se já existe
-      }
+    const response = await fetch("/api/clinical/attachments", {
+      method: "POST",
+      body: formData,
+      credentials: "same-origin",
+    });
 
-      const sanitizedName = file.name.replace(/[^a-zA-Z0-9.-]/g, "_");
-      const filePath = `${folder}/${Date.now()}_${sanitizedName}`;
+    const payload = await response.json().catch(() => null);
+    const storedPath =
+      (typeof payload?.path === "string" && payload.path.trim()) ||
+      (typeof payload?.url === "string" && payload.url.trim()) ||
+      "";
 
-      const { error } = await supabase.storage.from(bucket).upload(filePath, file, {
-        cacheControl: "3600",
-        upsert: false,
-      });
-
-      if (error) {
-        console.warn(`[Supabase Storage] Erro ao enviar arquivo para o bucket ${bucket}:`, error.message);
-      }
-
-      const { data: urlData } = supabase.storage.from(bucket).getPublicUrl(filePath);
-      return urlData.publicUrl;
-    } catch (err) {
-      console.error(`[Supabase Storage] Exceção no upload de ${file.name}:`, err);
-      return `https://supabase-storage-fallback.local/${bucket}/${folder}/${file.name}`;
+    if (!response.ok || !payload?.success || !storedPath) {
+      throw new Error(
+        payload?.message || `Falha ao enviar "${file.name}" para o bucket "${bucket}".`
+      );
     }
+
+    return storedPath;
   };
 
   const [isSubmitting, setIsSubmitting] = useState(false);

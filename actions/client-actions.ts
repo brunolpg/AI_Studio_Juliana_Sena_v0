@@ -1,11 +1,9 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { getSupabaseAdminClient } from "@/lib/supabase/admin";
-import { createClient } from "@/lib/supabase/server";
+import { AuthGuardError, requireStaff, type ServerSupabaseClient } from "@/lib/auth/guards";
 import { clientSchema, clientFilterSchema } from "@/lib/validations/client-schema";
 import { calculateAge } from "@/lib/brazil-data";
-import { getSession } from "@/lib/auth/session";
 import type {
   Client,
   ClientInput,
@@ -79,10 +77,7 @@ const PATIENT_SELECTOR_COLUMNS = `
   deleted_at
 `;
 
-function isStaffRole(role?: string | null): boolean {
-  const normalized = String(role || "").toLowerCase().trim();
-  return normalized === "profissional" || normalized === "administrador" || normalized === "admin";
-}
+
 
 function sanitizePostgrestSearch(raw: string): string {
   return raw
@@ -110,45 +105,28 @@ function formatSupabasePatientError(error: { code?: string; message?: string; hi
 async function resolveStaffClientContext(): Promise<
   | {
       authorized: true;
-      sessionUser: NonNullable<Awaited<ReturnType<typeof getSession>>>;
-      db: NonNullable<Awaited<ReturnType<typeof createClient>>>;
+      db: ServerSupabaseClient;
       isAdminRole: boolean;
     }
   | { authorized: false; message: string }
 > {
-  const serverClient = await createClient();
-  if (!serverClient) {
-    return { authorized: false, message: "Banco de dados não disponível." };
-  }
-
-  const sessionUser = await getSession(serverClient);
-  if (!sessionUser) {
+  try {
+    const ctx = await requireStaff();
     return {
-      authorized: false,
-      message: "Sessão expirada ou não autenticada. Faça login novamente para acessar a lista de pacientes.",
+      authorized: true,
+      db: ctx.supabase,
+      isAdminRole: ctx.isAdmin,
     };
+  } catch (err) {
+    if (err instanceof AuthGuardError) {
+      return { authorized: false, message: err.message };
+    }
+    return { authorized: false, message: "Não foi possível validar sua sessão." };
   }
-
-  if (!isStaffRole(sessionUser.role)) {
-    return {
-      authorized: false,
-      message: "Acesso restrito aos perfis Profissional e Administrador.",
-    };
-  }
-
-  const adminClient = getSupabaseAdminClient();
-  const db = adminClient || serverClient;
-
-  return {
-    authorized: true,
-    sessionUser,
-    db,
-    isAdminRole: sessionUser.role === "administrador",
-  };
 }
 
 async function enrichPatientsWithProfileAvatars(
-  db: NonNullable<Awaited<ReturnType<typeof createClient>>>,
+  db: ServerSupabaseClient,
   rows: Client[],
   isAdminRole: boolean
 ): Promise<Client[]> {
@@ -350,6 +328,7 @@ export async function getClientByIdAction(id: string): Promise<ActionResponse<Cl
       .from("pacientes")
       .select(columns)
       .eq("id", id)
+      .is("deleted_at", null)
       .single();
 
     if (error) {
@@ -549,6 +528,7 @@ export async function updateClientAction(
       .from("pacientes")
       .update(updatePayload)
       .eq("id", id)
+      .is("deleted_at", null)
       .select(PATIENT_LIST_COLUMNS)
       .single();
 
@@ -603,7 +583,8 @@ export async function softDeleteClientAction(id: string): Promise<ActionResponse
         status: "Inativo",
         updated_at: now,
       })
-      .eq("id", id);
+      .eq("id", id)
+      .is("deleted_at", null);
 
     if (error) {
       return {

@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
-import { getSupabaseAdminClient } from "@/lib/supabase/admin";
+import { AuthGuardError, requireStaff } from "@/lib/auth/guards";
+import { extractSensitiveStoragePath } from "@/lib/supabase/storage-signed";
+import { SIGNED_BUCKET } from "@/lib/prescricoes/attach-signed";
 import {
   buildPrescriptionPdf,
   prescriptionPdfFileName,
@@ -31,91 +33,100 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
+    let ctx: Awaited<ReturnType<typeof requireStaff>>;
+    try {
+      ctx = await requireStaff();
+    } catch (err) {
+      if (err instanceof AuthGuardError) {
+        return NextResponse.json({ success: false, message: err.message }, { status: err.status });
+      }
+      return NextResponse.json({ success: false, message: "Não autorizado." }, { status: 401 });
+    }
+
     const { id: prescriptionId } = await params;
     const body = await request.json().catch(() => ({}));
 
     let patientName = body.patientName as string | undefined;
     let patientEmail = body.patientEmail as string | undefined;
     let formulaName = body.formulaName as string | undefined;
-    let pdfUrl = body.pdfUrl as string | undefined;
+    let storedPdfRef: string | null = null;
     let prescriptionDate = (body.prescriptionDate as string | undefined) || new Date().toISOString();
     const isReactivation = Boolean(body.isReactivation);
 
     let prescData: any = null;
 
     if (prescriptionId) {
-      try {
-        const supabase = getSupabaseAdminClient();
-        if (supabase) {
-          const selectFields = `
-            id,
-            paciente_id,
-            pdf_assinado_url,
-            data_prescricao,
-            observacoes,
-            pacientes (
-              id,
-              nome,
-              cpf,
-              email
-            ),
-            prescricao_itens (*)
-          `;
+      const supabase = ctx.supabase;
+      const selectFields = `
+        id,
+        paciente_id,
+        pdf_assinado_url,
+        data_prescricao,
+        observacoes,
+        pacientes (
+          id,
+          nome,
+          cpf,
+          email,
+          deleted_at
+        ),
+        prescricao_itens (*)
+      `;
 
-          const { data } = await supabase
+      const { data } = await supabase
+        .from("prescricoes")
+        .select(selectFields)
+        .eq("id", prescriptionId)
+        .maybeSingle();
+
+      prescData = data;
+
+      if (!prescData) {
+        const { data: itemRef } = await supabase
+          .from("prescricao_itens")
+          .select("prescricao_id")
+          .eq("id", prescriptionId)
+          .maybeSingle();
+
+        if (itemRef?.prescricao_id) {
+          const { data: parentData } = await supabase
             .from("prescricoes")
             .select(selectFields)
-            .eq("id", prescriptionId)
+            .eq("id", itemRef.prescricao_id)
             .maybeSingle();
-
-          prescData = data;
-
-          // Contingência: se o ID recebido for de prescricao_itens, resolve o prescricao_id pai
-          if (!prescData) {
-            const { data: itemRef } = await supabase
-              .from("prescricao_itens")
-              .select("prescricao_id")
-              .eq("id", prescriptionId)
-              .maybeSingle();
-
-            if (itemRef?.prescricao_id) {
-              const { data: parentData } = await supabase
-                .from("prescricoes")
-                .select(selectFields)
-                .eq("id", itemRef.prescricao_id)
-                .maybeSingle();
-              prescData = parentData;
-            }
-          }
-
-          if (prescData) {
-            const pacienteObj = Array.isArray(prescData.pacientes)
-              ? prescData.pacientes[0]
-              : prescData.pacientes;
-
-            if (!pdfUrl && prescData.pdf_assinado_url) {
-              pdfUrl = prescData.pdf_assinado_url;
-            }
-            if (!patientEmail && pacienteObj?.email) {
-              patientEmail = pacienteObj.email;
-            }
-            if (!patientName && pacienteObj?.nome) {
-              patientName = pacienteObj.nome;
-            }
-            if (prescData.data_prescricao) {
-              prescriptionDate = prescData.data_prescricao;
-            }
-            if (
-              !formulaName &&
-              Array.isArray(prescData.prescricao_itens) &&
-              prescData.prescricao_itens.length > 0
-            ) {
-              formulaName = (prescData.prescricao_itens[0] as any)?.nome_formula;
-            }
-          }
+          prescData = parentData;
         }
-      } catch (dbErr) {
-        console.warn("[notify-email] Aviso ao consultar dados complementares no banco:", dbErr);
+      }
+
+      if (prescData) {
+        const pacienteObj = Array.isArray(prescData.pacientes)
+          ? prescData.pacientes[0]
+          : prescData.pacientes;
+
+        if (pacienteObj && (pacienteObj as any).deleted_at) {
+          return NextResponse.json(
+            { success: false, message: "Paciente inativo ou removido." },
+            { status: 404 }
+          );
+        }
+
+        storedPdfRef = prescData.pdf_assinado_url || null;
+        if (!patientEmail && pacienteObj?.email) {
+          patientEmail = pacienteObj.email;
+        }
+        if (!patientName && pacienteObj?.nome) {
+          patientName = pacienteObj.nome;
+        }
+        if (prescData.data_prescricao) {
+          prescriptionDate = prescData.data_prescricao;
+        }
+        if (
+          !formulaName &&
+          Array.isArray(prescData.prescricao_itens) &&
+          prescData.prescricao_itens.length > 0
+        ) {
+          formulaName = (prescData.prescricao_itens[0] as any)?.nome_formula;
+        }
       }
     }
 
@@ -130,25 +141,23 @@ export async function POST(
     const safePatientName = (patientName || "Paciente").trim();
     const safeFormulaName = (formulaName || "Fórmula Magistral").trim();
 
-    const externalSignedUrl =
-      typeof pdfUrl === "string" && pdfUrl.startsWith("http") ? pdfUrl : null;
-    const isSigned = Boolean(externalSignedUrl);
+    const externalSignedUrl: string | null = null;
+    const isSigned = Boolean(storedPdfRef);
 
-    // 1. Tenta baixar o PDF assinado externo se disponível
+    // 1. Baixa o PDF assinado diretamente do bucket privado 'prescricoes' no Storage
     let pdfBase64: string | null = null;
-    if (externalSignedUrl) {
-      try {
-        const pdfResponse = await fetch(externalSignedUrl);
-        if (pdfResponse.ok) {
-          const pdfArrayBuffer = await pdfResponse.arrayBuffer();
+    if (storedPdfRef) {
+      const storagePath = extractSensitiveStoragePath(storedPdfRef, SIGNED_BUCKET);
+      if (storagePath) {
+        const { data: blob, error: dlErr } = await ctx.supabase.storage
+          .from(SIGNED_BUCKET)
+          .download(storagePath);
+        if (!dlErr && blob) {
+          const pdfArrayBuffer = await blob.arrayBuffer();
           pdfBase64 = Buffer.from(pdfArrayBuffer).toString("base64");
         } else {
-          console.warn(
-            `[notify-email] Aviso: Status ${pdfResponse.status} ao baixar PDF assinado de ${externalSignedUrl}`
-          );
+          console.warn("[notify-email] Aviso ao baixar PDF assinado do storage privado:", dlErr?.message);
         }
-      } catch (fetchErr) {
-        console.warn("[notify-email] Aviso ao processar download do PDF assinado:", fetchErr);
       }
     }
 

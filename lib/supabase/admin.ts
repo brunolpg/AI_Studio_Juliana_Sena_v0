@@ -6,6 +6,10 @@ import { createClient as createSupabaseClient, SupabaseClient } from "@supabase/
  * com privilégios administrativos. Não deve ser importado ou executado no cliente.
  */
 export function getSupabaseAdminClient(): SupabaseClient | null {
+  if (typeof window !== "undefined") {
+    throw new Error("getSupabaseAdminClient não pode ser executado no cliente.");
+  }
+
   const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
   const serviceKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
 

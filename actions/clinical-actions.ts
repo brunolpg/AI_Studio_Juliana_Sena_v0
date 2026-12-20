@@ -1,8 +1,14 @@
 "use server";
 
+import { headers } from "next/headers";
 import { revalidatePath } from "next/cache";
-import { createClient } from "@/lib/supabase/server";
-import { getSupabaseAdminClient } from "@/lib/supabase/admin";
+import {
+  AuthGuardError,
+  assertPatientAccess,
+  requireAuth,
+  requireStaff,
+} from "@/lib/auth/guards";
+import { isSafeStorageUrlOrPath } from "@/lib/validations/storage-url";
 import type {
   PatientClinicalRecord,
   MedicalHistory,
@@ -10,8 +16,11 @@ import type {
   PrescriptionItem,
 } from "@/types/clinical-record";
 import type { ActionResponse } from "@/types/client";
-import { assinarPayloadSOAP } from "@/lib/crypto-payload";
-import { getSession } from "@/lib/auth/session";
+import {
+  assinarPayloadSOAP,
+  canonicalizeJson,
+  gerarHashSha256,
+} from "@/lib/crypto-payload";
 import { sanitizeVehicleText, formatPrescriptionSummaryString } from "@/lib/prescricoes/format";
 
 /**
@@ -30,15 +39,12 @@ export async function getPatientClinicalRecordAction(
       return { success: false, message: "ID de paciente inválido." };
     }
 
-    const supabase = await createClient();
-    if (!supabase) {
-      return { success: false, message: "Banco de dados não disponível." };
-    }
+    const authCtx = await assertPatientAccess(clientId);
+    const supabase = authCtx.supabase;
+    const isAdminRole = authCtx.isAdmin;
+    const isPatientRole = authCtx.role === "paciente";
 
-    const sessionUser = await getSession();
-    const isAdminRole = sessionUser?.role === "administrador";
-
-    // 1. Carrega histórico clínico
+    // 1. Histórico clínico padrão
     const defaultHistory: MedicalHistory = {
       alergias: [],
       comorbidades: [],
@@ -139,13 +145,40 @@ export async function getPatientClinicalRecordAction(
           )
         `;
 
-    // Executa histórico, prescrições e evoluções em paralelo
+    const historicoColumns = isAdminRole
+      ? `
+          id,
+          paciente_id,
+          alergias,
+          comorbidades,
+          medicamentos_uso_continuo,
+          acompanhamento_medico,
+          isotretinoina_6_meses,
+          lesoes_detalhes,
+          implantes_dispositivos,
+          ingestao_agua,
+          qualidade_sono,
+          funcionamento_intestino,
+          tipo_sanguineo,
+          historico_cirurgico,
+          historico_familiar,
+          tabagismo,
+          etilismo,
+          atividade_fisica,
+          observacoes_gerais,
+          updated_at
+        `
+      : "*";
+
+    // Pacientes recebem apenas suas próprias prescrições (nunca evoluções internas nem fotos restritas)
     const [histRes, rxRes, evRes] = await Promise.all([
-      supabase
-        .from("historico_clinico")
-        .select("*")
-        .eq("paciente_id", clientId)
-        .maybeSingle(),
+      isPatientRole
+        ? Promise.resolve({ data: null, error: null })
+        : supabase
+            .from("historico_clinico")
+            .select(historicoColumns)
+            .eq("paciente_id", clientId)
+            .maybeSingle(),
       supabase
         .from("prescricoes")
         .select(`
@@ -173,11 +206,13 @@ export async function getPatientClinicalRecordAction(
         `)
         .eq("paciente_id", clientId)
         .order("data_prescricao", { ascending: false }),
-      supabase
-        .from("evolucoes_clinicas")
-        .select(evolucoesColumns)
-        .eq("paciente_id", clientId)
-        .order("created_at", { ascending: false }),
+      isPatientRole
+        ? Promise.resolve({ data: [], error: null })
+        : supabase
+            .from("evolucoes_clinicas")
+            .select(evolucoesColumns)
+            .eq("paciente_id", clientId)
+            .order("created_at", { ascending: false }),
     ]);
 
     const { data: dbHistory, error: dbErr } = histRes;
@@ -343,6 +378,9 @@ export async function getPatientClinicalRecordAction(
       },
     };
   } catch (error) {
+    if (error instanceof AuthGuardError) {
+      return { success: false, message: error.message };
+    }
     console.error("Erro ao obter prontuário clínico:", error);
     return {
       success: false,
@@ -368,6 +406,10 @@ export async function addClinicalEvolutionAction(
       return { success: false, message: "ID de paciente inválido." };
     }
 
+    const authCtx = await requireStaff();
+    const supabase = authCtx.supabase;
+    const isAdminRole = authCtx.isAdmin;
+
     // Calcula IMC se peso e altura foram fornecidos
     let calculatedImc = input.sinaisVitais?.imc;
     if (
@@ -380,26 +422,11 @@ export async function addClinicalEvolutionAction(
       calculatedImc = Number((input.sinaisVitais.peso / (alturaMetros * alturaMetros)).toFixed(1));
     }
 
-    // Validação de autenticação via server client e escrita via admin client
-    const serverClient = await createClient();
-    if (!serverClient) {
-      return { success: false, message: "Banco de dados não disponível." };
-    }
-
-    const { data: { user }, error: authErr } = await serverClient.auth.getUser();
-    if (authErr || !user) {
-      return { success: false, message: "Acesso não autorizado. Por favor, realize login novamente." };
-    }
-
-    const sessionUser = await getSession();
-    const isAdminRole = sessionUser?.role === "administrador";
-    const supabase = getSupabaseAdminClient() || serverClient;
-
     // Sanitiza o procedimento_id: aceita apenas se for UUID legítimo, caso contrário grava null
     let sanitizedProcedimentoId: string | null = null;
     if (input.procedimento_id && uuidRegex.test(input.procedimento_id)) {
       sanitizedProcedimentoId = input.procedimento_id;
-    } else if (input.tipo && supabase) {
+    } else if (input.tipo) {
       // Busca opcional do UUID real no Supabase caso venha pelo nome do procedimento
       try {
         const { data: procDb } = await supabase
@@ -429,8 +456,25 @@ export async function addClinicalEvolutionAction(
       ? input.exames_anexos
           .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
           .map((item) => item.trim())
-          .filter((item) => !item.includes("supabase-storage-fallback.local"))
+          .filter(
+            (item) =>
+              !item.includes("supabase-storage-fallback.local") &&
+              isSafeStorageUrlOrPath(item)
+          )
       : [];
+
+    const sanitizedFotosPaciente = isAdminRole
+      ? []
+      : Array.isArray(input.fotos_paciente)
+        ? input.fotos_paciente
+            .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+            .map((item) => item.trim())
+            .filter(
+              (item) =>
+                !item.includes("supabase-storage-fallback.local") &&
+                isSafeStorageUrlOrPath(item)
+            )
+        : [];
 
     const rawPayloadToSign = {
       paciente_id: clientId,
@@ -454,7 +498,7 @@ export async function addClinicalEvolutionAction(
           }
         : null,
       exames_anexos: sanitizedExamesAnexos,
-      fotos_paciente: isAdminRole ? [] : (input.fotos_paciente || []),
+      fotos_paciente: sanitizedFotosPaciente,
       profissional: input.profissional || "Dra. Juliana Sena",
       especialidade: input.especialidade || "Clínica Geral",
       assinado_em: assinadoEmServer,
@@ -706,15 +750,15 @@ export async function updateMedicalHistoryAction(
       return { success: false, message: "ID de paciente inválido." };
     }
 
-    const supabase = await createClient();
-    if (!supabase) {
-      return { success: false, message: "Banco de dados não disponível." };
-    }
+    const authCtx = await requireStaff();
+    const supabase = authCtx.supabase;
+    const isAdminRole = authCtx.isAdmin;
 
-    const sessionUser = await getSession();
-    const isAdminRole = sessionUser?.role === "administrador";
-
-    let fotosParaPersistir = history.fotosAreaTratada || [];
+    let fotosParaPersistir = Array.isArray(history.fotosAreaTratada)
+      ? history.fotosAreaTratada.filter(
+          (item): item is string => typeof item === "string" && isSafeStorageUrlOrPath(item)
+        )
+      : [];
     if (isAdminRole) {
       const { data: existingHistory } = await supabase
         .from("historico_clinico")
@@ -788,10 +832,7 @@ export async function addPrescriptionAction(
       return { success: false, message: "ID de paciente inválido." };
     }
 
-    const supabase = await createClient();
-    if (!supabase) {
-      return { success: false, message: "Banco de dados não disponível." };
-    }
+    const { supabase } = await requireStaff();
 
     // Registra como prescrição simples
     const { data: prescricao, error: errPresc } = await supabase
@@ -868,10 +909,7 @@ export async function togglePrescriptionStatusAction(
       return { success: false, message: "ID de paciente inválido." };
     }
 
-    const supabase = await createClient();
-    if (!supabase) {
-      return { success: false, message: "Banco de dados não disponível." };
-    }
+    const { supabase } = await requireStaff();
 
     // Busca a prescrição para ver o status atual
     const { data: prescricao, error: fetchErr } = await supabase
@@ -918,10 +956,7 @@ export async function togglePrescriptionStatusAction(
  */
 export async function getFormulasAction(): Promise<ActionResponse<any[]>> {
   try {
-    const supabase = getSupabaseAdminClient() || (await createClient());
-    if (!supabase) {
-      return { success: true, data: [] };
-    }
+    const { supabase } = await requireStaff();
 
     const { data, error } = await supabase
       .from("formulas")
@@ -972,10 +1007,7 @@ export async function getFormulasAction(): Promise<ActionResponse<any[]>> {
  */
 export async function getComponentesAction(): Promise<ActionResponse<any[]>> {
   try {
-    const supabase = getSupabaseAdminClient() || (await createClient());
-    if (!supabase) {
-      return { success: true, data: [] };
-    }
+    const { supabase } = await requireStaff();
 
     const { data, error } = await supabase
       .from("componentes")
@@ -1012,10 +1044,7 @@ export async function getComponentesAction(): Promise<ActionResponse<any[]>> {
  */
 export async function getUnidadesAction(): Promise<ActionResponse<any[]>> {
   try {
-    const supabase = getSupabaseAdminClient() || (await createClient());
-    if (!supabase) {
-      return { success: true, data: [] };
-    }
+    const { supabase } = await requireStaff();
 
     const { data, error } = await supabase
       .from("unidades")
@@ -1069,8 +1098,7 @@ export async function addStructuredPrescriptionAction(
       return { success: false, message: "ID do paciente inválido. Acesso ao banco recusado." };
     }
 
-    const supabase = await createClient();
-    if (!supabase) return { success: false, message: "Erro de conexão com o Supabase." };
+    const { supabase } = await requireStaff();
 
     const parseNum = (val: any): number | null => {
       if (val === undefined || val === null || val === "") return null;
@@ -1416,8 +1444,7 @@ export async function updateStructuredPrescriptionAction(
       return { success: false, message: "ID da prescrição inválido." };
     }
 
-    const supabase = await createClient();
-    if (!supabase) return { success: false, message: "Erro de conexão com o Supabase." };
+    const { supabase } = await requireStaff();
 
     // 1. Localiza a prescrição existente e seus itens atuais (com fallback via prescricao_itens)
     let resolvedPrescriptionId = prescriptionId;
@@ -1735,8 +1762,8 @@ export async function getPatientPrescriptionsWithItemsAction(
   clientId: string
 ): Promise<ActionResponse<any[]>> {
   try {
-    const supabase = getSupabaseAdminClient() || (await createClient());
-    if (!supabase || !clientId) return { success: true, data: [] };
+    if (!clientId) return { success: false, message: "ID do paciente inválido.", data: [] };
+    const { supabase } = await assertPatientAccess(clientId);
 
     const { data, error } = await supabase
       .from("prescricoes")
@@ -1767,6 +1794,9 @@ export async function getPatientPrescriptionsWithItemsAction(
 
     return { success: true, data: data || [] };
   } catch (err: any) {
+    if (err instanceof AuthGuardError) {
+      return { success: false, message: err.message, data: [] };
+    }
     console.error("Erro em getPatientPrescriptionsWithItemsAction:", err);
     return { success: true, data: [] };
   }
@@ -1781,8 +1811,7 @@ export async function getAestheticEvaluationAction(patientId: string): Promise<A
       return { success: false, message: 'ID do paciente inválido.' };
     }
 
-    const supabase = await createClient();
-    if (!supabase) return { success: false, message: 'Falha de conexão com o banco de dados.' };
+    const { supabase } = await requireStaff();
 
     const [
       { data: facialData, error: facialErr },
@@ -1836,8 +1865,7 @@ export async function saveAestheticEvaluationAction(
       return { success: false, message: 'ID do paciente inválido.' };
     }
 
-    const supabase = await createClient();
-    if (!supabase) return { success: false, message: 'Falha de conexão com o banco de dados.' };
+    const { supabase } = await requireStaff();
 
     // 1. Salvar ou Atualizar Avaliação Facial
     if (payload.facial) {
@@ -1953,10 +1981,7 @@ export async function getPatientPrescriptionsForEvolutionAction(
 ): Promise<PrescricaoParaEvolucao[]> {
   try {
     if (!clientId) return [];
-    const serverClient = await createClient();
-    const adminClient = getSupabaseAdminClient();
-    const supabase = adminClient || serverClient;
-    if (!supabase) return [];
+    const { supabase } = await requireStaff();
 
     const { data: prescricoesDb, error } = await supabase
       .from("prescricoes")
@@ -2000,6 +2025,121 @@ export async function getPatientPrescriptionsForEvolutionAction(
   } catch (err) {
     console.error("Erro em getPatientPrescriptionsForEvolutionAction:", err);
     return [];
+  }
+}
+
+export interface ConfirmacaoOrientacoesInput {
+  documento_id: string;
+  tipo_documento?: "home_care" | "prescricao" | "prescricao_exame" | "proposta" | "termo";
+  // Campos abaixo enviados pelo cliente são explicitamente ignorados no servidor
+  paciente_id?: unknown;
+  ip_origem?: unknown;
+  user_agent?: unknown;
+  confirmado_em?: unknown;
+  conteudo_hash?: unknown;
+}
+
+/**
+ * Registra ciência/confirmação de orientações clínicas pelo paciente autenticado.
+ * Força paciente_id = ctx.patientId, extrai IP/User-Agent exclusivamente dos headers HTTP
+ * do servidor e recalcula conteudo_hash no servidor a partir do documento persistido no banco.
+ */
+export async function confirmarOrientacoesAction(
+  input: ConfirmacaoOrientacoesInput
+): Promise<ActionResponse<{ id?: string; conteudo_hash: string; confirmado_em: string }>> {
+  try {
+    const ctx = await requireAuth();
+    if (ctx.role !== "paciente" || !ctx.patientId) {
+      return {
+        success: false,
+        message: "Apenas o paciente titular vinculado pode confirmar o recebimento das orientações.",
+      };
+    }
+
+    const uuidRegex = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const documentoId = String(input?.documento_id || "").trim();
+    if (!documentoId || !uuidRegex.test(documentoId)) {
+      return { success: false, message: "Identificador do documento inválido." };
+    }
+
+    const tipoDocumento = input.tipo_documento || "home_care";
+    const tableByTipo: Record<NonNullable<ConfirmacaoOrientacoesInput["tipo_documento"]>, string> = {
+      home_care: "home_care_fichas",
+      prescricao: "prescricoes",
+      prescricao_exame: "prescricoes_exames",
+      proposta: "propostas",
+      termo: "termos",
+    };
+
+    const tableName = tableByTipo[tipoDocumento];
+    if (!tableName) {
+      return { success: false, message: "Tipo de documento inválido." };
+    }
+
+    const { data: docRecord, error: docError } = await ctx.supabase
+      .from(tableName)
+      .select("*")
+      .eq("id", documentoId)
+      .eq("paciente_id", ctx.patientId)
+      .maybeSingle();
+
+    if (docError || !docRecord) {
+      return {
+        success: false,
+        message: "Documento não encontrado ou sem permissão de acesso.",
+      };
+    }
+
+    const reqHeaders = await headers();
+    const ipOrigem =
+      reqHeaders.get("x-forwarded-for")?.split(",")[0]?.trim() || "unknown";
+    const userAgent = reqHeaders.get("user-agent") || "unknown";
+    const confirmadoEm = new Date().toISOString();
+
+    const conteudoCanonico =
+      docRecord.payload_canonico !== undefined && docRecord.payload_canonico !== null
+        ? canonicalizeJson(docRecord.payload_canonico)
+        : canonicalizeJson(docRecord);
+    const conteudoHash = gerarHashSha256(conteudoCanonico);
+
+    const { data: inserted, error: insertErr } = await ctx.supabase
+      .from("confirmacoes_orientacoes")
+      .insert({
+        paciente_id: ctx.patientId,
+        documento_id: documentoId,
+        tipo_documento: tipoDocumento,
+        conteudo_hash: conteudoHash,
+        ip_origem: ipOrigem,
+        user_agent: userAgent,
+        confirmado_em: confirmadoEm,
+      })
+      .select("id")
+      .maybeSingle();
+
+    if (insertErr) {
+      return {
+        success: false,
+        message: `Falha ao registrar confirmação de orientações: ${insertErr.message}`,
+      };
+    }
+
+    return {
+      success: true,
+      message: "Confirmação registrada com sucesso.",
+      data: {
+        id: inserted?.id,
+        conteudo_hash: conteudoHash,
+        confirmado_em: confirmadoEm,
+      },
+    };
+  } catch (err: any) {
+    if (err instanceof AuthGuardError) {
+      return { success: false, message: err.message };
+    }
+    return {
+      success: false,
+      message: err?.message || "Erro interno ao registrar confirmação de orientações.",
+    };
   }
 }
 

@@ -1,4 +1,6 @@
+import "server-only";
 import crypto from "node:crypto";
+import { assinarHash, type SigningAlgorithm } from "@/lib/crypto-payload";
 
 /**
  * Ordena recursivamente as chaves de um objeto/array para gerar
@@ -31,11 +33,11 @@ export interface PropostaHashResult {
   payloadCanonico: Record<string, unknown>;
   hash: string;
   assinatura: string;
-  algoritmo: "SHA-256";
+  algoritmo: SigningAlgorithm;
 }
 
 /**
- * Gera hash SHA-256 e assinatura de integridade para a proposta clínica
+ * Gera hash SHA-256 e assinatura autenticada no servidor para a proposta clínica
  * com base na serialização canônica ordenada das propriedades.
  */
 export function generatePropostaHash(
@@ -49,10 +51,12 @@ export function generatePropostaHash(
     .update(canonicalStr, "utf8")
     .digest("hex");
 
+  const { assinatura, algoritmo } = assinarHash(hash);
+
   return {
     payloadCanonico,
     hash,
-    assinatura: hash,
-    algoritmo: "SHA-256",
+    assinatura,
+    algoritmo,
   };
 }

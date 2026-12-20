@@ -627,6 +627,12 @@ export async function getClinicalTabBundleAction(
     let activeTabPromise: Promise<void>;
 
     if (activeTab === "evolucoes") {
+      if (isPatientRole) {
+        return {
+          success: false,
+          message: "Acesso às evoluções clínicas restrito à equipe de saúde.",
+        };
+      }
       activeTabPromise = Promise.all([
         supabase
           .from("evolucoes_clinicas")
@@ -649,6 +655,12 @@ export async function getClinicalTabBundleAction(
         counts.prescricoesAtivas = summaryList.filter((p: any) => p.status === "Ativo").length;
       });
     } else if (activeTab === "historico") {
+      if (isPatientRole) {
+        return {
+          success: false,
+          message: "Acesso ao histórico clínico interno restrito à equipe de saúde.",
+        };
+      }
       activeTabPromise = Promise.all([
         supabase
           .from("historico_clinico")

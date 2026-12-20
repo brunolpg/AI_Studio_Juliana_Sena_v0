@@ -1,8 +1,8 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { createClient } from "@/lib/supabase/server";
-import { getSession, requireProfissionalAccess, verifyProfissionalOrOwnPaciente } from "@/lib/auth/session";
+import { requireAuth } from "@/lib/auth/guards";
+import { requireProfissionalAccess, verifyProfissionalOrOwnPaciente } from "@/lib/auth/session";
 import type { SupabaseClient } from "@supabase/supabase-js";
 import { canonicalizeJson, gerarHashSha256, assinarHash } from "@/lib/crypto-payload";
 import { homeCareFichaSchema, homeCareModeloSchema } from "@/lib/validations/home-care";
@@ -371,7 +371,7 @@ export async function saveHomeCareFicha(input: SaveHomeCareFichaInput): Promise<
 
     const canonicalStr = canonicalizeJson(canonicalPayload);
     const payloadHash = gerarHashSha256(canonicalStr);
-    const assinatura = assinarHash(payloadHash);
+    const { assinatura, algoritmo } = assinarHash(payloadHash);
     const assinadoEm = new Date().toISOString();
 
     const fichaRecord = {
@@ -390,7 +390,7 @@ export async function saveHomeCareFicha(input: SaveHomeCareFichaInput): Promise<
       payload_canonico: canonicalPayload,
       payload_hash: payloadHash,
       assinatura: assinatura,
-      algoritmo: "RS256",
+      algoritmo,
       assinado_em: assinadoEm,
       updated_at: new Date().toISOString(),
     };
@@ -665,40 +665,10 @@ export async function getPatientHomeCareFichas(pacienteId: string): Promise<Home
  */
 export async function getLoggedInPatientHomeCareFichas(): Promise<HomeCareFichaCompleta[]> {
   try {
-    const user = await getSession();
-    if (!user || user.role === "administrador") return [];
+    const ctx = await requireAuth();
+    if (ctx.role !== "paciente" || !ctx.patientId) return [];
 
-    const serverClient = await createClient();
-    if (!serverClient) return [];
-
-    // Localizar cadastro na tabela pacientes por user_id ou email (não deletado)
-    let pacienteId: string | null = null;
-
-    const { data: pacByUserId } = await serverClient
-      .from("pacientes")
-      .select("id")
-      .eq("user_id", user.id)
-      .is("deleted_at", null)
-      .maybeSingle();
-
-    if (pacByUserId?.id) {
-      pacienteId = pacByUserId.id;
-    } else if (user.email) {
-      const { data: pacByEmail } = await serverClient
-        .from("pacientes")
-        .select("id")
-        .eq("email", user.email)
-        .is("deleted_at", null)
-        .maybeSingle();
-
-      if (pacByEmail?.id) {
-        pacienteId = pacByEmail.id;
-      }
-    }
-
-    if (!pacienteId) return [];
-
-    return await getPatientHomeCareFichas(pacienteId);
+    return await getPatientHomeCareFichas(ctx.patientId);
   } catch (err) {
     console.error("Erro em getLoggedInPatientHomeCareFichas:", err);
     return [];

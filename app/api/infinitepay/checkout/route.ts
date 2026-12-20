@@ -1,31 +1,29 @@
 import { NextResponse } from "next/server";
-import { createClient } from "@/lib/supabase/server";
+import { AuthGuardError, assertPatientAccess, requireAuth } from "@/lib/auth/guards";
 import { PROCEDIMENTOS_CADASTRAIS } from "@/lib/procedimentos-mock";
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 export async function POST(req: Request) {
   try {
+    const ctx = await requireAuth();
     const { appointmentId } = await req.json();
 
-    if (!appointmentId) {
+    if (!appointmentId || typeof appointmentId !== "string" || !UUID_REGEX.test(appointmentId)) {
       return NextResponse.json(
-        { error: "appointmentId é obrigatório." },
+        { error: "appointmentId inválido ou ausente." },
         { status: 400 }
       );
     }
 
-    const supabase = await createClient();
-    if (!supabase) {
-      return NextResponse.json(
-        { error: "Falha na conexão com o banco de dados." },
-        { status: 500 }
-      );
-    }
+    const supabase = ctx.supabase;
 
     // 1. Busca agendamento e paciente vinculado
     const { data: appointment, error: appError } = await supabase
       .from("appointments")
       .select(`
         id,
+        client_id,
         procedimento,
         procedimento_id,
         valor_cobrado,
@@ -44,6 +42,8 @@ export async function POST(req: Request) {
         { status: 404 }
       );
     }
+
+    await assertPatientAccess(appointment.client_id, supabase);
 
     // 2. Busca dinâmica do valor do procedimento vinculado no banco de dados
     let procedurePrice: number | null = null;
@@ -146,6 +146,9 @@ export async function POST(req: Request) {
       valor: amountNumber,
     });
   } catch (err: any) {
+    if (err instanceof AuthGuardError) {
+      return NextResponse.json({ error: err.message }, { status: err.status });
+    }
     console.error("[InfinitePay Route Error]", err);
     return NextResponse.json(
       { error: err.message || "Erro interno do servidor." },

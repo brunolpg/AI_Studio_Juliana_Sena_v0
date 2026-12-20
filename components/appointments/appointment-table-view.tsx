@@ -254,13 +254,7 @@ export function AppointmentTableView({ clientId, patientData }: AppointmentTable
 
     setIsUploadingClinical(true);
     try {
-      const supabase = getSupabaseClient();
-      if (!supabase) {
-        toast({ type: "error", title: "Erro", description: "Supabase não conectado." });
-        return;
-      }
-
-      const uploadedUrls: string[] = [];
+      const uploadedPaths: string[] = [];
       for (let i = 0; i < files.length; i++) {
         const file = files[i];
         if (isAdmin && (file.type.startsWith("image/") || /\.(png|jpe?g|webp|bmp|gif)$/i.test(file.name))) {
@@ -275,30 +269,39 @@ export function AppointmentTableView({ clientId, patientData }: AppointmentTable
           toast({ type: "error", title: "Arquivo muito grande", description: `O arquivo ${file.name} excede 10MB.` });
           continue;
         }
-        const ext = file.name.split('.').pop() || 'png';
-        const fileName = `anexos/${attachmentModalAppointment.id}_${Date.now()}_${i}.${ext}`;
-        const { error: uploadErr } = await supabase.storage
-          .from('anexos-consultas')
-          .upload(fileName, file, { upsert: false });
 
-        if (uploadErr) {
-          toast({ type: "error", title: "Erro no upload", description: uploadErr.message });
+        const formData = new FormData();
+        formData.append("file", file);
+        formData.append("bucket", "anexos-consultas");
+        formData.append("clientId", attachmentModalAppointment.client_id);
+
+        const uploadRes = await fetch("/api/clinical/attachments", {
+          method: "POST",
+          body: formData,
+          credentials: "same-origin",
+        });
+        const uploadPayload = await uploadRes.json().catch(() => null);
+        const storedPath =
+          (typeof uploadPayload?.path === "string" && uploadPayload.path.trim()) ||
+          (typeof uploadPayload?.url === "string" && uploadPayload.url.trim()) ||
+          "";
+
+        if (!uploadRes.ok || !uploadPayload?.success || !storedPath) {
+          toast({
+            type: "error",
+            title: "Erro no upload",
+            description: uploadPayload?.message || `Falha ao enviar ${file.name}.`,
+          });
           continue;
         }
 
-        const { data: publicUrlData } = supabase.storage
-          .from('anexos-consultas')
-          .getPublicUrl(fileName);
-
-        if (publicUrlData?.publicUrl) {
-          uploadedUrls.push(publicUrlData.publicUrl);
-        }
+        uploadedPaths.push(storedPath);
       }
 
-      if (uploadedUrls.length > 0) {
+      if (uploadedPaths.length > 0) {
         const res = await addAppointmentAttachmentsAction({
           appointmentId: attachmentModalAppointment.id,
-          newAttachmentUrls: uploadedUrls,
+          newAttachmentUrls: uploadedPaths,
         });
 
         if (res.success && res.data) {
@@ -354,46 +357,27 @@ export function AppointmentTableView({ clientId, patientData }: AppointmentTable
 
     setIsUploadingPaymentReceipt(true);
     try {
-      const supabase = getSupabaseClient();
-      if (!supabase) {
-        toast({
-          type: "error",
-          title: "Erro de Conexão",
-          description: "Não foi possível conectar ao Supabase.",
-        });
-        return;
-      }
+      const formData = new FormData();
+      formData.append("file", file);
+      formData.append("bucket", "comprovantes-pagamento");
+      formData.append("clientId", paymentModalAppointment.client_id);
 
-      const fileExt = file.name.split(".").pop() || "png";
-      const cleanFileName = `${Date.now()}_${Math.random().toString(36).substring(7)}.${fileExt}`;
-      const filePath = `comprovantes/${cleanFileName}`;
+      const uploadRes = await fetch("/api/clinical/attachments", {
+        method: "POST",
+        body: formData,
+        credentials: "same-origin",
+      });
+      const uploadPayload = await uploadRes.json().catch(() => null);
+      const receiptUrl =
+        (typeof uploadPayload?.path === "string" && uploadPayload.path.trim()) ||
+        (typeof uploadPayload?.url === "string" && uploadPayload.url.trim()) ||
+        "";
 
-      const { data: uploadData, error: uploadError } = await supabase.storage
-        .from("comprovantes-pagamento")
-        .upload(filePath, file, {
-          cacheControl: "3600",
-          upsert: false,
-        });
-
-      if (uploadError) {
+      if (!uploadRes.ok || !uploadPayload?.success || !receiptUrl) {
         toast({
           type: "error",
           title: "Erro no Upload",
-          description: uploadError.message,
-        });
-        return;
-      }
-
-      const { data: publicUrlData } = supabase.storage
-        .from("comprovantes-pagamento")
-        .getPublicUrl(filePath);
-
-      const receiptUrl = publicUrlData?.publicUrl;
-      if (!receiptUrl) {
-        toast({
-          type: "error",
-          title: "Erro de URL",
-          description: "Não foi possível obter a URL do comprovante.",
+          description: uploadPayload?.message || "Não foi possível enviar o comprovante.",
         });
         return;
       }
@@ -1043,7 +1027,14 @@ export function AppointmentTableView({ clientId, patientData }: AppointmentTable
                           {/* Botão para visualizar o comprovativo PIX anexado */}
                           {appointment.comprovante_url && (
                             <a
-                              href={appointment.comprovante_url}
+                              href={
+                                /^https?:\/\//i.test(appointment.comprovante_url) &&
+                                !appointment.comprovante_url.includes("/storage/v1/")
+                                  ? appointment.comprovante_url
+                                  : `/api/clinical/attachments?bucket=comprovantes-pagamento&clientId=${encodeURIComponent(
+                                      appointment.client_id
+                                    )}&url=${encodeURIComponent(appointment.comprovante_url)}`
+                              }
                               target="_blank"
                               rel="noopener noreferrer"
                               className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[10px] font-bold text-teal-700 dark:text-teal-300 bg-teal-50 dark:bg-teal-950/60 border border-teal-200 hover:bg-teal-100 transition-colors shadow-2xs md-state-layer"
@@ -1501,7 +1492,14 @@ export function AppointmentTableView({ clientId, patientData }: AppointmentTable
                         </span>
                       </div>
                       <a
-                        href={paymentModalAppointment.comprovante_url}
+                        href={
+                          /^https?:\/\//i.test(paymentModalAppointment.comprovante_url) &&
+                          !paymentModalAppointment.comprovante_url.includes("/storage/v1/")
+                            ? paymentModalAppointment.comprovante_url
+                            : `/api/clinical/attachments?bucket=comprovantes-pagamento&clientId=${encodeURIComponent(
+                                paymentModalAppointment.client_id
+                              )}&url=${encodeURIComponent(paymentModalAppointment.comprovante_url)}`
+                        }
                         target="_blank"
                         rel="noopener noreferrer"
                         className="inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-full text-xs font-semibold leading-none bg-primary-container text-on-primary-container hover:bg-primary-container/80 active:scale-[0.98] transition-all cursor-pointer shadow-xs md-state-layer shrink-0 whitespace-nowrap"
@@ -1686,7 +1684,9 @@ export function AppointmentTableView({ clientId, patientData }: AppointmentTable
                         </div>
                         <div className="flex items-center gap-2 shrink-0">
                           <a
-                            href={url}
+                            href={`/api/clinical/attachments?bucket=anexos-consultas&clientId=${encodeURIComponent(
+                              attachmentModalAppointment.client_id
+                            )}&url=${encodeURIComponent(url)}`}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="inline-flex items-center justify-center gap-1.5 h-9 px-4 rounded-full text-xs font-semibold leading-none bg-primary-container text-on-primary-container hover:bg-primary-container/80 active:scale-[0.98] transition-all cursor-pointer shadow-xs md-state-layer shrink-0 whitespace-nowrap"

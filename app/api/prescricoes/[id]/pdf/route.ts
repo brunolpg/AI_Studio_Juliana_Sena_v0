@@ -89,6 +89,7 @@ export async function GET(_request: Request, { params }: { params: Promise<{ id:
         .from("pacientes")
         .select("id, nome, cpf")
         .eq("id", prescricao.paciente_id)
+        .is("deleted_at", null)
         .maybeSingle();
       if (pData) {
         paciente = pData;

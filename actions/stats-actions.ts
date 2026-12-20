@@ -1,8 +1,6 @@
 "use server";
 
-import { createClient } from "@/lib/supabase/server";
-import { getSupabaseAdminClient } from "@/lib/supabase/admin";
-import { getSession } from "@/lib/auth/session";
+import { AuthGuardError, requireStaff } from "@/lib/auth/guards";
 import { getClientsAction } from "@/actions/client-actions";
 import { getAppointmentsAction } from "@/actions/appointment-actions";
 import type { ActionResponse } from "@/types/client";
@@ -21,12 +19,16 @@ export interface DashboardStats {
  */
 export async function getDashboardStatsAction(): Promise<ActionResponse<DashboardStats>> {
   try {
-    const serverClient = await createClient();
-    const user = await getSession(serverClient);
-    if (!user || (user.role !== "profissional" && user.role !== "administrador")) {
+    let db;
+    try {
+      const ctx = await requireStaff();
+      db = ctx.supabase;
+    } catch (authErr) {
+      const message =
+        authErr instanceof AuthGuardError ? authErr.message : "Acesso não autorizado.";
       return {
         success: false,
-        message: "Acesso não autorizado.",
+        message,
         data: {
           totalPacientes: 0,
           pacientesAtivos: 0,
@@ -35,8 +37,6 @@ export async function getDashboardStatsAction(): Promise<ActionResponse<Dashboar
         },
       };
     }
-
-    const db = getSupabaseAdminClient() || serverClient;
 
     if (db) {
       const todayStr = new Intl.DateTimeFormat("en-CA", {

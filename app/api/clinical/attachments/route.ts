@@ -1,6 +1,12 @@
 import { NextRequest, NextResponse } from "next/server";
-import { requireProfissionalAccess, verifyProfissionalOrOwnPaciente } from "@/lib/auth/session";
+import { AuthGuardError, assertPatientAccess, requireStaff } from "@/lib/auth/guards";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
+import {
+  createAuthorizedSignedUrl,
+  extractSensitiveStoragePath,
+  isSensitiveBucket,
+  type SensitiveBucket,
+} from "@/lib/supabase/storage-signed";
 import { MAX_ATTACHMENT_SIZE_BYTES } from "@/lib/validations/file-upload";
 
 export const runtime = "nodejs";
@@ -8,10 +14,7 @@ export const dynamic = "force-dynamic";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const ALLOWED_BUCKETS = ["prontuarios-documentos", "prontuarios-fotos"] as const;
-type AllowedBucket = (typeof ALLOWED_BUCKETS)[number];
-
-const BUCKET_ALLOWED_MIMES: Record<AllowedBucket, string[]> = {
+const BUCKET_ALLOWED_MIMES: Record<SensitiveBucket, string[]> = {
   "prontuarios-documentos": [
     "application/pdf",
     "image/png",
@@ -27,11 +30,31 @@ const BUCKET_ALLOWED_MIMES: Record<AllowedBucket, string[]> = {
     "image/bmp",
     "image/webp",
   ],
+  "anexos-consultas": [
+    "application/pdf",
+    "image/png",
+    "image/jpeg",
+    "image/jpg",
+    "image/bmp",
+    "image/webp",
+  ],
+  prescricoes: ["application/pdf"],
+  "comprovantes-pagamento": [
+    "application/pdf",
+    "image/png",
+    "image/jpeg",
+    "image/jpg",
+    "image/bmp",
+    "image/webp",
+  ],
 };
 
-const BUCKET_ALLOWED_EXTENSIONS: Record<AllowedBucket, string[]> = {
+const BUCKET_ALLOWED_EXTENSIONS: Record<SensitiveBucket, string[]> = {
   "prontuarios-documentos": [".pdf", ".png", ".jpg", ".jpeg", ".bmp", ".webp"],
   "prontuarios-fotos": [".png", ".jpg", ".jpeg", ".bmp", ".webp"],
+  "anexos-consultas": [".pdf", ".png", ".jpg", ".jpeg", ".bmp", ".webp"],
+  prescricoes: [".pdf"],
+  "comprovantes-pagamento": [".pdf", ".png", ".jpg", ".jpeg", ".bmp", ".webp"],
 };
 
 const EXT_TO_MIME: Record<string, string> = {
@@ -43,9 +66,10 @@ const EXT_TO_MIME: Record<string, string> = {
   ".webp": "image/webp",
 };
 
-function isAllowedBucket(value: string): value is AllowedBucket {
-  return (ALLOWED_BUCKETS as readonly string[]).includes(value);
-}
+const PATIENT_UPLOAD_ALLOWED_BUCKETS = new Set<SensitiveBucket>([
+  "comprovantes-pagamento",
+  "anexos-consultas",
+]);
 
 function sanitizeFileName(rawName: string): string {
   const baseName = rawName.split(/[\\/]/).pop() || "arquivo";
@@ -66,58 +90,13 @@ function getFileExtension(name: string): string {
   return name.slice(idx).toLowerCase();
 }
 
-function extractStoragePathFromUrl(rawUrl: string, bucket: AllowedBucket): string | null {
-  const trimmed = rawUrl.trim();
-  if (!trimmed) return null;
-
-  // Bloqueia tentativas óbvias de path traversal ou esquemas inválidos
-  if (trimmed.includes("..")) return null;
-
-  const withoutQuery = trimmed.split("?")[0].split("#")[0];
-
-  const publicMarker = `/storage/v1/object/public/${bucket}/`;
-  const signedMarker = `/storage/v1/object/sign/${bucket}/`;
-  const authMarker = `/storage/v1/object/authenticated/${bucket}/`;
-
-  for (const marker of [publicMarker, signedMarker, authMarker]) {
-    const markerIdx = withoutQuery.indexOf(marker);
-    if (markerIdx !== -1) {
-      const extracted = withoutQuery.slice(markerIdx + marker.length);
-      try {
-        return decodeURIComponent(extracted).replace(/^\/+/, "");
-      } catch {
-        return extracted.replace(/^\/+/, "");
-      }
-    }
-  }
-
-  // Caminho relativo salvo diretamente no banco (ex.: "<clientId>/1234_exame.pdf" ou "<bucket>/<clientId>/...")
-  if (!/^https?:\/\//i.test(withoutQuery)) {
-    const cleaned = withoutQuery.replace(/^(\.\/|\/)+/, "");
-    if (cleaned.startsWith(`${bucket}/`)) {
-      return cleaned.slice(bucket.length + 1);
-    }
-    return cleaned;
-  }
-
-  return null;
-}
-
 /**
  * POST /api/clinical/attachments
- * Upload seguro server-side de anexos clínicos (exames/laudos e fotos) usando Admin Client,
- * garantindo autenticação/RBAC, validação de tipo/tamanho e criação resiliente do bucket.
+ * Upload seguro server-side para buckets sensíveis PRIVADOS (`public: false`).
+ * Armazena e retorna o `path` relativo e uma URL assinada temporária (300s) — nunca `getPublicUrl()`.
  */
 export async function POST(request: NextRequest) {
   try {
-    const auth = await requireProfissionalAccess();
-    if (!auth.authorized) {
-      return NextResponse.json(
-        { success: false, message: auth.message },
-        { status: 403, headers: { "Cache-Control": "no-store" } }
-      );
-    }
-
     let formData: FormData;
     try {
       formData = await request.formData();
@@ -129,17 +108,38 @@ export async function POST(request: NextRequest) {
     }
 
     const rawBucket = String(formData.get("bucket") || "").trim();
-    const clientId = String(formData.get("clientId") || "").trim();
+    const rawClientId = String(formData.get("clientId") || "").trim();
     const fileEntry = formData.get("file");
 
-    if (!isAllowedBucket(rawBucket)) {
+    if (!isSensitiveBucket(rawBucket)) {
       return NextResponse.json(
         { success: false, message: "Bucket de armazenamento não permitido." },
         { status: 400, headers: { "Cache-Control": "no-store" } }
       );
     }
 
-    if (rawBucket === "prontuarios-fotos" && auth.user.role === "administrador") {
+    let ctx: Awaited<ReturnType<typeof assertPatientAccess>>;
+    try {
+      if (PATIENT_UPLOAD_ALLOWED_BUCKETS.has(rawBucket) && UUID_REGEX.test(rawClientId)) {
+        ctx = await assertPatientAccess(rawClientId);
+      } else {
+        ctx = await requireStaff();
+      }
+    } catch (err) {
+      if (err instanceof AuthGuardError) {
+        return NextResponse.json(
+          { success: false, message: err.message },
+          { status: err.status, headers: { "Cache-Control": "no-store" } }
+        );
+      }
+      return NextResponse.json(
+        { success: false, message: "Não autorizado." },
+        { status: 401, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    // Regra de privacidade clínica: administrador nunca envia nem acessa fotos clínicas de pacientes
+    if (rawBucket === "prontuarios-fotos" && ctx.role === "administrador") {
       return NextResponse.json(
         {
           success: false,
@@ -148,6 +148,9 @@ export async function POST(request: NextRequest) {
         { status: 403, headers: { "Cache-Control": "no-store" } }
       );
     }
+
+    const clientId =
+      ctx.role === "paciente" && ctx.patientId ? ctx.patientId : rawClientId;
 
     if (!UUID_REGEX.test(clientId)) {
       return NextResponse.json(
@@ -201,11 +204,8 @@ export async function POST(request: NextRequest) {
 
     const safeContentType = isMimeAllowed ? rawMime : EXT_TO_MIME[ext] || "application/octet-stream";
 
-    const adminClient = getSupabaseAdminClient();
-    const storageClient = adminClient || auth.supabase;
-
-    // Confirma que o paciente existe e está ativo (soft delete)
-    const { data: patientRow, error: patientErr } = await storageClient
+    // Confirma que o paciente existe e está ativo (soft delete) via cliente autenticado
+    const { data: patientRow, error: patientErr } = await ctx.supabase
       .from("pacientes")
       .select("id")
       .eq("id", clientId)
@@ -219,26 +219,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Garante preventivamente a existência do bucket quando o Admin Client está disponível
-    if (adminClient) {
-      try {
-        const { data: bucketInfo, error: getBucketErr } = await adminClient.storage.getBucket(rawBucket);
-        if (!bucketInfo || getBucketErr) {
-          await adminClient.storage.createBucket(rawBucket, {
-            public: true,
-            fileSizeLimit: MAX_ATTACHMENT_SIZE_BYTES,
-            allowedMimeTypes: allowedMimes,
-          });
-        }
-      } catch (bucketErr) {
-        console.warn(`[clinical/attachments] Verificação preventiva do bucket '${rawBucket}':`, bucketErr);
-      }
-    }
-
     const filePath = `${clientId}/${Date.now()}_${sanitizedName}`;
     const fileBuffer = Buffer.from(await fileEntry.arrayBuffer());
 
-    let uploadRes = await storageClient.storage
+    let uploadRes = await ctx.supabase.storage
       .from(rawBucket)
       .upload(filePath, fileBuffer, {
         contentType: safeContentType,
@@ -246,23 +230,26 @@ export async function POST(request: NextRequest) {
         upsert: false,
       });
 
-    // Tenta criar o bucket automaticamente em caso de erro "Bucket not found"
-    if (uploadRes.error && /bucket not found/i.test(uploadRes.error.message || "") && adminClient) {
-      try {
-        await adminClient.storage.createBucket(rawBucket, {
-          public: true,
-          fileSizeLimit: MAX_ATTACHMENT_SIZE_BYTES,
-          allowedMimeTypes: allowedMimes,
-        });
-        uploadRes = await adminClient.storage
-          .from(rawBucket)
-          .upload(filePath, fileBuffer, {
-            contentType: safeContentType,
-            cacheControl: "3600",
-            upsert: false,
+    // Cria o bucket estritamente como PRIVADO (public: false) se ainda não existir
+    if (uploadRes.error && /bucket not found/i.test(uploadRes.error.message || "")) {
+      const adminClient = getSupabaseAdminClient();
+      if (adminClient) {
+        try {
+          await adminClient.storage.createBucket(rawBucket, {
+            public: false,
+            fileSizeLimit: MAX_ATTACHMENT_SIZE_BYTES,
+            allowedMimeTypes: allowedMimes,
           });
-      } catch (retryErr) {
-        console.error(`[clinical/attachments] Erro ao criar bucket '${rawBucket}':`, retryErr);
+          uploadRes = await ctx.supabase.storage
+            .from(rawBucket)
+            .upload(filePath, fileBuffer, {
+              contentType: safeContentType,
+              cacheControl: "3600",
+              upsert: false,
+            });
+        } catch (retryErr) {
+          console.error(`[clinical/attachments] Erro ao criar bucket privado '${rawBucket}':`, retryErr);
+        }
       }
     }
 
@@ -272,9 +259,9 @@ export async function POST(request: NextRequest) {
       const isRlsError = /row-level security|not authorized|permission|policy/i.test(errMsg);
 
       const friendlyMessage = isBucketNotFound
-        ? `Bucket "${rawBucket}" não encontrado no Supabase Storage. Crie o bucket "${rawBucket}" no painel do Supabase.`
+        ? `Bucket privado "${rawBucket}" não encontrado no Supabase Storage.`
         : isRlsError
-        ? `Permissão negada (RLS) ao enviar "${fileEntry.name}" para o bucket "${rawBucket}". Verifique as políticas de Storage ou a chave de serviço.`
+        ? `Permissão negada (RLS) ao enviar "${fileEntry.name}" para o bucket "${rawBucket}".`
         : `Falha ao enviar "${fileEntry.name}" para o bucket "${rawBucket}": ${errMsg}`;
 
       return NextResponse.json(
@@ -283,21 +270,20 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const { data: publicData } = storageClient.storage.from(rawBucket).getPublicUrl(filePath);
-    const resolvedUrl = publicData?.publicUrl;
-
-    if (!resolvedUrl) {
-      return NextResponse.json(
-        { success: false, message: "Arquivo enviado, mas não foi possível gerar a URL de acesso." },
-        { status: 502, headers: { "Cache-Control": "no-store" } }
-      );
-    }
+    const signedResult = await createAuthorizedSignedUrl({
+      supabase: ctx.supabase,
+      bucket: rawBucket,
+      rawPath: filePath,
+      expiresInSeconds: 300,
+    });
 
     return NextResponse.json(
       {
         success: true,
-        url: resolvedUrl,
+        // `url` mantém o caminho relativo para persistência segura no banco (sem expor URL pública)
+        url: filePath,
         path: filePath,
+        signedUrl: signedResult.signedUrl,
         bucket: rawBucket,
       },
       { status: 200, headers: { "Cache-Control": "no-store" } }
@@ -315,20 +301,20 @@ export async function POST(request: NextRequest) {
 }
 
 /**
- * GET /api/clinical/attachments?bucket=prontuarios-documentos&clientId=<uuid>&url=<encoded>
- * Gera URL assinada de curta duração (ou pública válida) no Supabase Storage e redireciona,
- * garantindo abertura confiável tanto em buckets privados quanto públicos.
+ * GET /api/clinical/attachments?bucket=<sensitive_bucket>&clientId=<uuid>&url=<path_or_legacy_url>
+ * Valida autorização (assertPatientAccess / requireStaff) e gera URL assinada temporária (300s).
+ * Nunca utiliza `getPublicUrl()`.
  */
 export async function GET(request: NextRequest) {
   try {
     const { searchParams } = new URL(request.url);
     const rawBucket = (searchParams.get("bucket") || "prontuarios-documentos").trim();
     const clientId = (searchParams.get("clientId") || "").trim();
-    const rawUrl = (searchParams.get("url") || "").trim();
+    const rawUrl = (searchParams.get("url") || searchParams.get("path") || "").trim();
 
-    if (rawBucket !== "prontuarios-documentos") {
+    if (!isSensitiveBucket(rawBucket)) {
       return NextResponse.json(
-        { success: false, message: "Bucket inválido para visualização de exames." },
+        { success: false, message: "Bucket inválido para visualização." },
         { status: 400, headers: { "Cache-Control": "no-store" } }
       );
     }
@@ -347,15 +333,42 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const auth = await verifyProfissionalOrOwnPaciente(clientId);
-    if (!auth.authorized) {
+    let ctx: Awaited<ReturnType<typeof assertPatientAccess>>;
+    try {
+      ctx = await assertPatientAccess(clientId);
+    } catch (err) {
+      if (err instanceof AuthGuardError) {
+        return NextResponse.json(
+          { success: false, message: err.message },
+          { status: err.status, headers: { "Cache-Control": "no-store" } }
+        );
+      }
       return NextResponse.json(
-        { success: false, message: auth.message },
+        { success: false, message: "Acesso negado." },
         { status: 403, headers: { "Cache-Control": "no-store" } }
       );
     }
 
-    const storagePath = extractStoragePathFromUrl(rawUrl, "prontuarios-documentos");
+    // Regra de privacidade clínica: administrador não acessa fotos clínicas de pacientes
+    if (rawBucket === "prontuarios-fotos" && ctx.role === "administrador") {
+      return NextResponse.json(
+        { success: false, message: "Acesso restrito ao profissional de saúde para fotografias clínicas." },
+        { status: 403, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    // Paciente não acessa documentos internos de evoluções clínicas
+    if (
+      (rawBucket === "prontuarios-fotos" || rawBucket === "prontuarios-documentos") &&
+      ctx.role === "paciente"
+    ) {
+      return NextResponse.json(
+        { success: false, message: "Acesso restrito à equipe clínica." },
+        { status: 403, headers: { "Cache-Control": "no-store" } }
+      );
+    }
+
+    const storagePath = extractSensitiveStoragePath(rawUrl, rawBucket);
     if (!storagePath || storagePath.includes("..")) {
       return NextResponse.json(
         { success: false, message: "Caminho do anexo inválido." },
@@ -363,28 +376,75 @@ export async function GET(request: NextRequest) {
       );
     }
 
-    const adminClient = getSupabaseAdminClient();
-    const storageClient = adminClient || auth.supabase;
-
     // Garante isolamento por paciente: o caminho deve estar sob a pasta do paciente
-    // ou constar explicitamente na lista exames_anexos de uma evolução deste paciente.
+    // ou referenciado explicitamente em um registro pertencente a este paciente.
     const belongsToPatientFolder = storagePath.startsWith(`${clientId}/`);
     if (!belongsToPatientFolder) {
-      const { data: evRows } = await storageClient
-        .from("evolucoes_clinicas")
-        .select("exames_anexos")
-        .eq("paciente_id", clientId);
+      let hasMatch = false;
 
-      const hasMatch = (evRows || []).some(
-        (row: any) =>
-          Array.isArray(row.exames_anexos) &&
-          row.exames_anexos.some(
-            (item: unknown) =>
-              typeof item === "string" &&
-              (item.trim() === rawUrl ||
-                extractStoragePathFromUrl(item, "prontuarios-documentos") === storagePath)
-          )
-      );
+      if (rawBucket === "prontuarios-documentos" || rawBucket === "prontuarios-fotos") {
+        const { data: evRows } = await ctx.supabase
+          .from("evolucoes_clinicas")
+          .select("exames_anexos, fotos_area_tratada")
+          .eq("paciente_id", clientId);
+
+        hasMatch = (evRows || []).some((row: any) => {
+          const list =
+            rawBucket === "prontuarios-fotos"
+              ? row.fotos_area_tratada
+              : row.exames_anexos;
+          return (
+            Array.isArray(list) &&
+            list.some(
+              (item: unknown) =>
+                typeof item === "string" &&
+                (item.trim() === rawUrl ||
+                  extractSensitiveStoragePath(item, rawBucket) === storagePath)
+            )
+          );
+        });
+      } else if (rawBucket === "anexos-consultas" || rawBucket === "comprovantes-pagamento") {
+        const { data: aptRows } = await ctx.supabase
+          .from("appointments")
+          .select("comprovante_url, anexos_clinicos")
+          .eq("client_id", clientId);
+
+        hasMatch = (aptRows || []).some((row: any) => {
+          if (
+            rawBucket === "comprovantes-pagamento" &&
+            typeof row.comprovante_url === "string" &&
+            (row.comprovante_url.trim() === rawUrl ||
+              extractSensitiveStoragePath(row.comprovante_url, rawBucket) === storagePath)
+          ) {
+            return true;
+          }
+          if (
+            rawBucket === "anexos-consultas" &&
+            Array.isArray(row.anexos_clinicos) &&
+            row.anexos_clinicos.some(
+              (item: unknown) =>
+                typeof item === "string" &&
+                (item.trim() === rawUrl ||
+                  extractSensitiveStoragePath(item, rawBucket) === storagePath)
+            )
+          ) {
+            return true;
+          }
+          return false;
+        });
+      } else if (rawBucket === "prescricoes") {
+        const { data: rxRows } = await ctx.supabase
+          .from("prescricoes")
+          .select("pdf_assinado_url")
+          .eq("paciente_id", clientId);
+
+        hasMatch = (rxRows || []).some(
+          (row: any) =>
+            typeof row.pdf_assinado_url === "string" &&
+            (row.pdf_assinado_url.trim() === rawUrl ||
+              extractSensitiveStoragePath(row.pdf_assinado_url, rawBucket) === storagePath)
+        );
+      }
 
       if (!hasMatch) {
         return NextResponse.json(
@@ -394,25 +454,15 @@ export async function GET(request: NextRequest) {
       }
     }
 
-    // Prioriza URL assinada (funciona em buckets privados e públicos)
-    const { data: signedData, error: signedErr } = await storageClient.storage
-      .from("prontuarios-documentos")
-      .createSignedUrl(storagePath, 300);
+    const signedResult = await createAuthorizedSignedUrl({
+      supabase: ctx.supabase,
+      bucket: rawBucket,
+      rawPath: storagePath,
+      expiresInSeconds: 300,
+    });
 
-    if (!signedErr && signedData?.signedUrl) {
-      return NextResponse.redirect(signedData.signedUrl, {
-        status: 302,
-        headers: { "Cache-Control": "no-store" },
-      });
-    }
-
-    // Fallback seguro para URL pública do projeto Supabase configurado
-    const { data: publicData } = storageClient.storage
-      .from("prontuarios-documentos")
-      .getPublicUrl(storagePath);
-
-    if (publicData?.publicUrl) {
-      return NextResponse.redirect(publicData.publicUrl, {
+    if (signedResult.signedUrl) {
+      return NextResponse.redirect(signedResult.signedUrl, {
         status: 302,
         headers: { "Cache-Control": "no-store" },
       });
@@ -421,7 +471,7 @@ export async function GET(request: NextRequest) {
     return NextResponse.json(
       {
         success: false,
-        message: signedErr?.message || "Não foi possível abrir o exame solicitado.",
+        message: signedResult.error || "Não foi possível abrir o documento solicitado.",
       },
       { status: 404, headers: { "Cache-Control": "no-store" } }
     );

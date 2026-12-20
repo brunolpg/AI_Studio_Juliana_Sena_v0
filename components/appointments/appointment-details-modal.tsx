@@ -492,7 +492,9 @@ export function AppointmentDetailsModal({
                     return (
                       <a
                         key={idx}
-                        href={url}
+                        href={`/api/clinical/attachments?bucket=anexos-consultas&clientId=${encodeURIComponent(
+                          appointment.client_id
+                        )}&url=${encodeURIComponent(url)}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="flex items-center gap-2 p-2.5 rounded-md-lg border border-outline-variant bg-surface hover:bg-surface-container-high text-xs text-on-surface transition-colors group cursor-pointer min-h-[44px]"

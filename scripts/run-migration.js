@@ -7,11 +7,26 @@ async function main() {
     process.exit(1);
   }
 
+  let isLocalDb = false;
+  try {
+    const parsedUrl = new URL(connectionString);
+    isLocalDb =
+      process.env.NODE_ENV !== "production" &&
+      (parsedUrl.hostname === "localhost" || parsedUrl.hostname === "127.0.0.1");
+  } catch {
+    isLocalDb = false;
+  }
+
+  const sslConfig = isLocalDb
+    ? false
+    : {
+        rejectUnauthorized: true,
+        ...(process.env.DATABASE_SSL_CA ? { ca: process.env.DATABASE_SSL_CA } : {}),
+      };
+
   const client = new Client({
     connectionString,
-    ssl: {
-      rejectUnauthorized: false
-    }
+    ssl: sslConfig,
   });
 
   try {
@@ -31,26 +46,11 @@ async function main() {
     `);
     console.log("Table 'public.procedimentos' created or already exists.");
 
-    // Enable RLS
+    // Enable RLS (políticas restritivas são gerenciadas exclusivamente pelos scripts de hardening SQL)
     await client.query(`
       ALTER TABLE public.procedimentos ENABLE ROW LEVEL SECURITY;
     `);
     console.log("RLS enabled on public.procedimentos.");
-
-    // Create Policy (Check first to avoid duplicate policy error)
-    const policyCheck = await client.query(`
-      SELECT 1 FROM pg_policies 
-      WHERE tablename = 'procedimentos' AND policyname = 'Permitir leitura para todos';
-    `);
-
-    if (policyCheck.rows.length === 0) {
-      await client.query(`
-        CREATE POLICY "Permitir leitura para todos" ON public.procedimentos FOR SELECT USING (true);
-      `);
-      console.log("Policy 'Permitir leitura para todos' created.");
-    } else {
-      console.log("Policy 'Permitir leitura para todos' already exists.");
-    }
 
     // Check if seeded
     const countRes = await client.query("SELECT COUNT(*) FROM public.procedimentos;");

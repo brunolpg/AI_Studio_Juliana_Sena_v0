@@ -1,6 +1,7 @@
 import "server-only";
 import crypto from "crypto";
 import { getSupabaseAdminClient } from "@/lib/supabase/admin";
+import { decryptGoogleToken, encryptGoogleToken } from "@/lib/security/token-crypto";
 
 export const PROFESSIONAL_GMAIL_EMAIL = "julianasevieira@gmail.com";
 export const PROFESSIONAL_DISPLAY_NAME = "Dra. Juliana Sena";
@@ -45,9 +46,15 @@ let ephemeralStateSecret: string | null = null;
 function getOAuthStateSecret(): string {
   const configured =
     process.env.AUTH_SECRET ||
+    process.env.GOOGLE_TOKEN_ENCRYPTION_KEY ||
     process.env.SUPABASE_JWT_SECRET ||
     process.env.GOOGLE_CLIENT_SECRET;
   if (configured) return configured;
+  if (process.env.NODE_ENV === "production") {
+    throw new Error(
+      "Segredo de assinatura de estado OAuth ausente em produção. Configure AUTH_SECRET ou GOOGLE_TOKEN_ENCRYPTION_KEY."
+    );
+  }
   if (!ephemeralStateSecret) {
     ephemeralStateSecret = crypto.randomBytes(32).toString("hex");
   }
@@ -286,8 +293,15 @@ async function findAuthorizedProfessionalToken(): Promise<{
     profileById.set(p.id, p);
   }
 
-  // Prioridade 1: conta da profissional julianasevieira@gmail.com
+  const isStaffProfile = (userId: string) => {
+    const prof = profileById.get(userId);
+    const role = String(prof?.role || "").toLowerCase().trim();
+    return role === "profissional" || role === "administrador";
+  };
+
+  // Prioridade 1: conta da profissional julianasevieira@gmail.com (somente se role em profiles for staff)
   const julianaRow = gmailRows.find((r) => {
+    if (!isStaffProfile(r.user_id)) return false;
     const prof = profileById.get(r.user_id);
     return prof?.email?.toLowerCase().trim() === PROFESSIONAL_GMAIL_EMAIL;
   });
@@ -303,27 +317,9 @@ async function findAuthorizedProfessionalToken(): Promise<{
   // Prioridade 3: perfil com role 'administrador'
   const adminRow = gmailRows.find((r) => {
     const prof = profileById.get(r.user_id);
-    const role = String(prof?.role || "").toLowerCase().trim();
-    return role === "administrador" || role === "admin";
+    return String(prof?.role || "").toLowerCase().trim() === "administrador";
   });
   if (adminRow) return { tokenRow: adminRow };
-
-  // Contingência caso o registro em profiles não exista ainda: verifica auth.users
-  for (const row of gmailRows) {
-    try {
-      const { data: authData } = await supabase.auth.admin.getUserById(row.user_id);
-      const email = authData?.user?.email?.toLowerCase().trim() || "";
-      if (
-        email === PROFESSIONAL_GMAIL_EMAIL ||
-        email === "brunolpg@gmail.com" ||
-        email.includes("juliana")
-      ) {
-        return { tokenRow: row };
-      }
-    } catch {
-      // ignora erro de lookup individual
-    }
-  }
 
   return { tokenRow: null };
 }
@@ -380,7 +376,7 @@ async function refreshGmailAccessToken(
     const supabase = getSupabaseAdminClient();
     if (supabase) {
       const updatePayload: Record<string, any> = {
-        access_token: newAccessToken,
+        access_token: encryptGoogleToken(newAccessToken),
         expiry_date: newExpiryDate,
         updated_at: new Date().toISOString(),
       };
@@ -388,7 +384,7 @@ async function refreshGmailAccessToken(
         updatePayload.token_type = data.token_type;
       }
       if (data.refresh_token) {
-        updatePayload.refresh_token = data.refresh_token;
+        updatePayload.refresh_token = encryptGoogleToken(data.refresh_token);
       }
 
       const { error: updateErr } = await supabase
@@ -448,13 +444,52 @@ export async function sendEmailViaGmail(
     };
   }
 
-  let accessToken = tokenRow.access_token;
+  let decryptedAccess: ReturnType<typeof decryptGoogleToken>;
+  let decryptedRefresh: ReturnType<typeof decryptGoogleToken>;
+  try {
+    decryptedAccess = decryptGoogleToken(tokenRow.access_token);
+    decryptedRefresh = decryptGoogleToken(tokenRow.refresh_token);
+  } catch (cryptoErr: any) {
+    return {
+      success: false,
+      status: 500,
+      code: "GMAIL_CONFIG_ERROR",
+      error: cryptoErr?.message || "Falha ao descriptografar credenciais OAuth do Gmail.",
+    };
+  }
+
+  // Migração transparente de registros legados em texto claro para AES-256-GCM
+  if (decryptedAccess.isLegacyPlaintext || decryptedRefresh.isLegacyPlaintext) {
+    try {
+      const adminDb = getSupabaseAdminClient();
+      if (adminDb) {
+        const migrationPayload: Record<string, string> = {
+          updated_at: new Date().toISOString(),
+        };
+        if (decryptedAccess.plaintext) {
+          migrationPayload.access_token = encryptGoogleToken(decryptedAccess.plaintext);
+        }
+        if (decryptedRefresh.plaintext) {
+          migrationPayload.refresh_token = encryptGoogleToken(decryptedRefresh.plaintext);
+        }
+        await adminDb
+          .from("google_tokens")
+          .update(migrationPayload)
+          .eq("user_id", tokenRow.user_id);
+      }
+    } catch (migrateErr) {
+      console.warn("[Gmail Service] Aviso ao migrar token legado para formato criptografado:", migrateErr);
+    }
+  }
+
+  let accessToken = decryptedAccess.plaintext;
+  const refreshToken = decryptedRefresh.plaintext;
   const rawExpiry = tokenRow.expiry_date ? Number(tokenRow.expiry_date) : 0;
   const expiryMs = rawExpiry > 0 && rawExpiry < 1e12 ? rawExpiry * 1000 : rawExpiry;
   const isExpired = !accessToken || !expiryMs || expiryMs <= Date.now() + 60_000;
 
   if (isExpired) {
-    if (!tokenRow.refresh_token) {
+    if (!refreshToken) {
       return {
         success: false,
         status: 401,
@@ -464,7 +499,7 @@ export async function sendEmailViaGmail(
       };
     }
 
-    const refreshed = await refreshGmailAccessToken(tokenRow.user_id, tokenRow.refresh_token);
+    const refreshed = await refreshGmailAccessToken(tokenRow.user_id, refreshToken);
     if (!refreshed.accessToken) {
       if (refreshed.requiresReauth) {
         return {
@@ -512,8 +547,8 @@ export async function sendEmailViaGmail(
   let gmailRes = await attemptSend(accessToken);
 
   // Se o token foi rejeitado com 401, tenta uma única renovação via refresh_token
-  if (gmailRes.status === 401 && tokenRow.refresh_token) {
-    const retryRefresh = await refreshGmailAccessToken(tokenRow.user_id, tokenRow.refresh_token);
+  if (gmailRes.status === 401 && refreshToken) {
+    const retryRefresh = await refreshGmailAccessToken(tokenRow.user_id, refreshToken);
     if (retryRefresh.accessToken) {
       accessToken = retryRefresh.accessToken;
       gmailRes = await attemptSend(accessToken);

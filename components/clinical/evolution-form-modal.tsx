@@ -114,40 +114,8 @@ export function EvolutionFormModal({
     };
   }, [fotosFiles]);
 
-  // Upload seguro para o Supabase Storage com fallback server-side via Admin Client (sem mascarar falhas)
+  // Upload autenticado para bucket privado via API Route (armazena apenas o path relativo)
   const uploadToSupabase = async (bucket: string, folder: string, file: File): Promise<string> => {
-    const sanitizedName = file.name
-      .normalize("NFD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/[^a-zA-Z0-9._-]/g, "_");
-    const filePath = `${folder}/${Date.now()}_${sanitizedName}`;
-
-    let clientErrorMsg = "";
-    const supabase = getSupabaseClient();
-
-    if (supabase) {
-      const { error } = await supabase.storage
-        .from(bucket)
-        .upload(filePath, file, {
-          cacheControl: "3600",
-          upsert: false,
-        });
-
-      if (!error) {
-        const { data: urlData } = supabase.storage.from(bucket).getPublicUrl(filePath);
-        if (urlData?.publicUrl) {
-          return urlData.publicUrl;
-        }
-        clientErrorMsg = "Não foi possível obter a URL pública do arquivo enviado.";
-      } else {
-        clientErrorMsg = error.message || "Falha no upload direto pelo navegador.";
-        console.warn(`[Supabase Storage] Upload client-side falhou no bucket ${bucket}:`, clientErrorMsg);
-      }
-    } else {
-      clientErrorMsg = "Cliente Supabase indisponível no navegador.";
-    }
-
-    // Fallback seguro no servidor via API Route com getSupabaseAdminClient() (contorna RLS/criação de bucket)
     const formData = new FormData();
     formData.append("file", file);
     formData.append("bucket", bucket);
@@ -160,11 +128,17 @@ export function EvolutionFormModal({
     });
 
     const payload = await response.json().catch(() => null);
-    if (response.ok && payload?.success && typeof payload.url === "string" && payload.url.trim()) {
-      return payload.url.trim();
+    const storedPath = typeof payload?.path === "string" && payload.path.trim()
+      ? payload.path.trim()
+      : typeof payload?.url === "string" && payload.url.trim()
+      ? payload.url.trim()
+      : "";
+
+    if (response.ok && payload?.success && storedPath) {
+      return storedPath;
     }
 
-    const detail = payload?.message || clientErrorMsg || "Erro desconhecido no envio do arquivo.";
+    const detail = payload?.message || "Erro desconhecido no envio do arquivo.";
     throw new Error(
       `Falha ao enviar "${file.name}" para o bucket "${bucket}": ${detail}`
     );

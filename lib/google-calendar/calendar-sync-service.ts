@@ -1,3 +1,4 @@
+import "server-only";
 import { google } from "googleapis";
 import { createClient } from "@/lib/supabase/server";
 import { getGoogleCalendarCredentials } from "@/lib/google-calendar/calendar-service";
@@ -198,8 +199,11 @@ export async function performFullSync() {
     const googleEvents = eventsRes.data.items || [];
     const activeGoogleEventIds = new Set<string>();
 
-    // Busca todos os pacientes existentes para construir o índice de comparação por nome
-    const { data: clients } = await supabase.from("pacientes").select("id, nome");
+    // Busca todos os pacientes ativos existentes para construir o índice de comparação por nome
+    const { data: clients } = await supabase
+      .from("pacientes")
+      .select("id, nome")
+      .is("deleted_at", null);
 
     const patientMap = new Map<string, string>();
     if (clients) {

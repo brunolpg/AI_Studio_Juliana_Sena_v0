@@ -1,7 +1,6 @@
 "use server";
 
-import { getSupabaseAdminClient } from "@/lib/supabase/admin";
-import { createClient } from "@/lib/supabase/server";
+import { AuthGuardError, requireStaff } from "@/lib/auth/guards";
 import { revalidatePath } from "next/cache";
 
 const FORMULA_LIST_COLUMNS = `
@@ -21,8 +20,7 @@ const FORMULA_LIST_COLUMNS = `
 
 export async function getFormulasAction() {
   try {
-    const supabase = getSupabaseAdminClient() || (await createClient());
-    if (!supabase) return { success: false, data: [], error: "Supabase não configurado." };
+    const { supabase } = await requireStaff();
 
     let data: any[] | null = null;
     let error: any = null;
@@ -137,6 +135,9 @@ export async function getFormulasAction() {
 
     return { success: true, data: mapped };
   } catch (err: any) {
+    if (err instanceof AuthGuardError) {
+      return { success: false, data: [], error: err.message };
+    }
     console.error("Erro inesperado ao buscar fórmulas:", err);
     return { success: false, data: [], error: err.message || "Erro desconhecido" };
   }
@@ -144,8 +145,7 @@ export async function getFormulasAction() {
 
 export async function getComponentesAndUnidadesAction() {
   try {
-    const supabase = getSupabaseAdminClient() || (await createClient());
-    if (!supabase) return { success: false, componentes: [], unidades: [], error: "Supabase não configurado." };
+    const { supabase } = await requireStaff();
 
     let componentesData: any[] = [];
     let unidadesData: any[] = [];
@@ -181,6 +181,9 @@ export async function getComponentesAndUnidadesAction() {
       unidades: unidadesData,
     };
   } catch (err: any) {
+    if (err instanceof AuthGuardError) {
+      return { success: false, componentes: [], unidades: [], error: err.message };
+    }
     console.error("Erro ao buscar componentes/unidades:", err);
     return { success: false, componentes: [], unidades: [], error: err.message };
   }
@@ -199,8 +202,7 @@ export async function createFormulaAction(formData: {
   componentes: { componente_id: string; quantidade: number }[];
 }) {
   try {
-    const supabase = getSupabaseAdminClient() || (await createClient());
-    if (!supabase) return { success: false, error: "Supabase não configurado." };
+    const { supabase } = await requireStaff();
 
     // 1. Inserir fórmula
     const { data: formulaData, error: formulaError } = await supabase
@@ -248,6 +250,9 @@ export async function createFormulaAction(formData: {
     revalidatePath("/dashboard/formulas");
     return { success: true, formulaId };
   } catch (err: any) {
+    if (err instanceof AuthGuardError) {
+      return { success: false, error: err.message };
+    }
     console.error("Erro inesperado ao criar fórmula:", err);
     return { success: false, error: err.message || "Erro interno ao cadastrar fórmula." };
   }
@@ -255,8 +260,7 @@ export async function createFormulaAction(formData: {
 
 export async function createUnidadeQuickAction(nomeUnidade: string) {
   try {
-    const supabase = getSupabaseAdminClient() || (await createClient());
-    if (!supabase) return { success: false, error: "Supabase não configurado." };
+    const { supabase } = await requireStaff();
 
     const { data, error } = await supabase
       .from("unidades")
@@ -275,8 +279,7 @@ export async function createUnidadeQuickAction(nomeUnidade: string) {
 
 export async function createComponenteQuickAction(nomeComponente: string, unidadeId: string) {
   try {
-    const supabase = getSupabaseAdminClient() || (await createClient());
-    if (!supabase) return { success: false, error: "Supabase não configurado." };
+    const { supabase } = await requireStaff();
 
     const formattedNome = nomeComponente.trim();
 
@@ -344,8 +347,7 @@ export async function createComponenteQuickAction(nomeComponente: string, unidad
 
 export async function deleteFormulaAction(formulaId: string) {
   try {
-    const supabase = getSupabaseAdminClient() || (await createClient());
-    if (!supabase) return { success: false, error: "Supabase não configurado." };
+    const { supabase } = await requireStaff();
 
     await supabase.from("formula_componentes").delete().eq("formula_id", formulaId);
     const { error } = await supabase.from("formulas").delete().eq("id", formulaId);

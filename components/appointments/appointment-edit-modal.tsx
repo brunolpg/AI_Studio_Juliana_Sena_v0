@@ -134,27 +134,36 @@ function AppointmentEditModalContent({ appointment, onClose, onSuccess }: EditCo
     try {
       const supabase = getSupabaseClient();
       const optimizedFile = await compressReceiptFile(file, { maxWidth: 1200, quality: 0.80 });
-      const fileExt = optimizedFile.name.split(".").pop() || "png";
-      const filePath = `consultas/${appointment.id}_${Date.now()}.${fileExt}`;
+      const formData = new FormData();
+      formData.append("file", optimizedFile);
+      formData.append("bucket", "anexos-consultas");
+      formData.append("clientId", appointment.client_id);
 
-      const { error: uploadErr } = await supabase.storage
-        .from("anexos-consultas")
-        .upload(filePath, optimizedFile, { upsert: true });
+      const uploadRes = await fetch("/api/clinical/attachments", {
+        method: "POST",
+        body: formData,
+        credentials: "same-origin",
+      });
+      const uploadPayload = await uploadRes.json().catch(() => null);
+      const storedPath =
+        (typeof uploadPayload?.path === "string" && uploadPayload.path.trim()) ||
+        (typeof uploadPayload?.url === "string" && uploadPayload.url.trim()) ||
+        "";
 
-      if (uploadErr) throw uploadErr;
+      if (!uploadRes.ok || !uploadPayload?.success || !storedPath) {
+        throw new Error(uploadPayload?.message || "Falha ao enviar arquivo.");
+      }
 
-      const { data: publicUrlData } = supabase.storage
-        .from("anexos-consultas")
-        .getPublicUrl(filePath);
-
-      const updated = [...clinicalAttachments, publicUrlData.publicUrl];
+      const updated = [...clinicalAttachments, storedPath];
       setClinicalAttachments(updated);
 
       // Persiste imediatamente no banco de dados para evitar perda ao fechar o modal
-      await supabase
-        .from("appointments")
-        .update({ anexos_clinicos: updated, updated_at: new Date().toISOString() })
-        .eq("id", appointment.id);
+      if (supabase) {
+        await supabase
+          .from("appointments")
+          .update({ anexos_clinicos: updated, updated_at: new Date().toISOString() })
+          .eq("id", appointment.id);
+      }
 
       toast({ type: "success", title: "Anexo salvo!", description: "Arquivo anexado e sincronizado." });
     } catch (err: any) {
@@ -465,7 +474,9 @@ function AppointmentEditModalContent({ appointment, onClose, onSuccess }: EditCo
                         <FileText className="w-4 h-4 text-tertiary shrink-0" />
                       )}
                       <a
-                        href={url}
+                        href={`/api/clinical/attachments?bucket=anexos-consultas&clientId=${encodeURIComponent(
+                          appointment.client_id
+                        )}&url=${encodeURIComponent(url)}`}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="truncate text-primary hover:underline font-medium"

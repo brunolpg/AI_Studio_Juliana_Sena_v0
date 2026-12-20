@@ -1,5 +1,7 @@
+import "server-only";
 import type { AppointmentInput } from "@/types/appointment";
 import crypto from "crypto";
+import { decryptGoogleToken, encryptGoogleToken } from "@/lib/security/token-crypto";
 
 export interface GoogleCalendarApiEvent {
   id: string;
@@ -199,26 +201,55 @@ export async function getGoogleCalendarAccessToken(): Promise<string | null> {
     if (supabase) {
       const { data: tokenRow } = await supabase
         .from("google_tokens")
-        .select("access_token, refresh_token, expiry_date, calendar_id")
+        .select("user_id, access_token, refresh_token, expiry_date, calendar_id")
         .order("updated_at", { ascending: false })
         .limit(1)
         .maybeSingle();
 
       if (tokenRow) {
-        if (tokenRow.access_token && tokenRow.expiry_date && Number(tokenRow.expiry_date) > Date.now() + 60000) {
-          return tokenRow.access_token;
+        const decryptedAccess = decryptGoogleToken(tokenRow.access_token);
+        const decryptedRefresh = decryptGoogleToken(tokenRow.refresh_token);
+
+        // Migração transparente de registros legados em texto claro para AES-256-GCM
+        if (
+          (decryptedAccess.isLegacyPlaintext || decryptedRefresh.isLegacyPlaintext) &&
+          tokenRow.user_id
+        ) {
+          const migratePayload: Record<string, string> = {
+            updated_at: new Date().toISOString(),
+          };
+          if (decryptedAccess.plaintext) {
+            migratePayload.access_token = encryptGoogleToken(decryptedAccess.plaintext);
+          }
+          if (decryptedRefresh.plaintext) {
+            migratePayload.refresh_token = encryptGoogleToken(decryptedRefresh.plaintext);
+          }
+          await supabase
+            .from("google_tokens")
+            .update(migratePayload)
+            .eq("user_id", tokenRow.user_id);
         }
-        if (tokenRow.refresh_token) {
-          const refreshed = await refreshGoogleOAuthToken(tokenRow.refresh_token);
+
+        if (
+          decryptedAccess.plaintext &&
+          tokenRow.expiry_date &&
+          Number(tokenRow.expiry_date) > Date.now() + 60000
+        ) {
+          return decryptedAccess.plaintext;
+        }
+        if (decryptedRefresh.plaintext) {
+          const refreshed = await refreshGoogleOAuthToken(decryptedRefresh.plaintext);
           if (refreshed) {
-            await supabase
-              .from("google_tokens")
-              .update({
-                access_token: refreshed,
-                expiry_date: Date.now() + 3600 * 1000,
-                updated_at: new Date().toISOString(),
-              })
-              .eq("refresh_token", tokenRow.refresh_token);
+            if (tokenRow.user_id) {
+              await supabase
+                .from("google_tokens")
+                .update({
+                  access_token: encryptGoogleToken(refreshed),
+                  expiry_date: Date.now() + 3600 * 1000,
+                  updated_at: new Date().toISOString(),
+                })
+                .eq("user_id", tokenRow.user_id);
+            }
             return refreshed;
           }
         }

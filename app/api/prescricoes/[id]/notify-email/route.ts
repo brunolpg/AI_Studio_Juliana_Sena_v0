@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
-import { getSupabaseAdminClient } from "@/lib/supabase/admin";
-import { denyUnlessStaff } from "@/lib/prescricoes/access";
+import { AuthGuardError, requireStaff } from "@/lib/auth/guards";
+import { extractSensitiveStoragePath } from "@/lib/supabase/storage-signed";
+import { SIGNED_BUCKET } from "@/lib/prescricoes/attach-signed";
 import { buildPrescriptionPdf, type PrescriptionPdfInput } from "@/lib/prescricoes/pdf";
 import { sendEmailViaGmail } from "@/lib/google-gmail/gmail-service";
 
@@ -16,58 +17,20 @@ function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
-function resolveAllowedPdfUrl(
-  rawUrl: string,
-  requestUrl: string
-): { allowed: boolean; resolvedUrl: string; isSameOrigin: boolean } {
-  const trimmed = rawUrl.trim();
-  const reqOriginUrl = new URL(requestUrl);
-
-  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
-    return {
-      allowed: true,
-      resolvedUrl: new URL(trimmed, reqOriginUrl.origin).toString(),
-      isSameOrigin: true,
-    };
-  }
-
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== "https:" && parsed.origin !== reqOriginUrl.origin) {
-      return { allowed: false, resolvedUrl: "", isSameOrigin: false };
-    }
-
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const allowedHosts = new Set<string>([reqOriginUrl.hostname]);
-    if (supabaseUrl) {
-      try {
-        allowedHosts.add(new URL(supabaseUrl).hostname);
-      } catch {
-        // ignora URL inválida
-      }
-    }
-
-    if (!allowedHosts.has(parsed.hostname)) {
-      return { allowed: false, resolvedUrl: "", isSameOrigin: false };
-    }
-
-    return {
-      allowed: true,
-      resolvedUrl: parsed.toString(),
-      isSameOrigin: parsed.origin === reqOriginUrl.origin,
-    };
-  } catch {
-    return { allowed: false, resolvedUrl: "", isSameOrigin: false };
-  }
-}
-
 export async function POST(
   request: Request,
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const denied = await denyUnlessStaff();
-    if (denied) return denied;
+    let ctx: Awaited<ReturnType<typeof requireStaff>>;
+    try {
+      ctx = await requireStaff();
+    } catch (err) {
+      if (err instanceof AuthGuardError) {
+        return NextResponse.json({ success: false, message: err.message }, { status: err.status });
+      }
+      return NextResponse.json({ success: false, message: "Não autorizado." }, { status: 401 });
+    }
 
     const { id: prescriptionId } = await params;
     const body = await request.json().catch(() => ({}));
@@ -75,46 +38,50 @@ export async function POST(
     let patientName = body.patientName;
     let patientEmail = body.patientEmail;
     let formulaName = body.formulaName;
-    let pdfUrl = body.pdfUrl;
+    let storedPdfRef: string | null = null;
     const prescriptionDate = body.prescriptionDate || new Date().toISOString();
     let prescRecordForPdf: any = null;
 
-    // Se algum dado essencial não veio no body, busca no banco via Supabase
-    if ((!patientEmail || !pdfUrl || !patientName || !formulaName) && prescriptionId) {
-      try {
-        const supabase = getSupabaseAdminClient();
-        if (supabase) {
-          const { data: prescData } = await supabase
-            .from("prescricoes")
-            .select(`
-              id,
-              paciente_id,
-              pdf_assinado_url,
-              data_prescricao,
-              observacoes,
-              pacientes (
-                id,
-                nome,
-                email,
-                cpf
-              ),
-              prescricao_itens (*)
-            `)
-            .eq("id", prescriptionId)
-            .maybeSingle();
+    if (prescriptionId) {
+      const { data: prescData } = await ctx.supabase
+        .from("prescricoes")
+        .select(`
+          id,
+          paciente_id,
+          pdf_assinado_url,
+          data_prescricao,
+          observacoes,
+          pacientes (
+            id,
+            nome,
+            email,
+            cpf,
+            deleted_at
+          ),
+          prescricao_itens (*)
+        `)
+        .eq("id", prescriptionId)
+        .maybeSingle();
 
-          if (prescData) {
-            prescRecordForPdf = prescData;
-            if (!pdfUrl) pdfUrl = prescData.pdf_assinado_url;
-            if (!patientEmail) patientEmail = (prescData.pacientes as any)?.email;
-            if (!patientName) patientName = (prescData.pacientes as any)?.nome;
-            if (!formulaName && Array.isArray(prescData.prescricao_itens) && prescData.prescricao_itens.length > 0) {
-              formulaName = (prescData.prescricao_itens[0] as any)?.nome_formula;
-            }
-          }
+      if (prescData) {
+        const pacObj = Array.isArray(prescData.pacientes)
+          ? prescData.pacientes[0]
+          : prescData.pacientes;
+
+        if (pacObj && (pacObj as any).deleted_at) {
+          return NextResponse.json(
+            { success: false, message: "Paciente inativo ou removido." },
+            { status: 404 }
+          );
         }
-      } catch (dbErr) {
-        console.warn("[notify-email] Aviso ao consultar dados complementares no banco:", dbErr);
+
+        prescRecordForPdf = prescData;
+        storedPdfRef = prescData.pdf_assinado_url || null;
+        if (!patientEmail) patientEmail = (pacObj as any)?.email;
+        if (!patientName) patientName = (pacObj as any)?.nome;
+        if (!formulaName && Array.isArray(prescData.prescricao_itens) && prescData.prescricao_itens.length > 0) {
+          formulaName = (prescData.prescricao_itens[0] as any)?.nome_formula;
+        }
       }
     }
 
@@ -125,34 +92,27 @@ export async function POST(
       );
     }
 
-    if (!pdfUrl && !prescRecordForPdf) {
+    if (!storedPdfRef && !prescRecordForPdf) {
       return NextResponse.json(
-        { success: false, message: "URL do documento PDF assinado não fornecida." },
-        { status: 400 }
+        { success: false, message: "Prescrição ou documento PDF assinado não localizado." },
+        { status: 404 }
       );
     }
 
-    // Baixa o PDF assinado (ou gera o PDF oficial da receita em fallback) para inclusão em anexo
+    // Baixa o PDF assinado diretamente do bucket privado 'prescricoes' no Storage (sem SSRF/fetch externo)
     let pdfBase64: string | null = null;
-    if (pdfUrl) {
-      try {
-        const check = resolveAllowedPdfUrl(String(pdfUrl), request.url);
-        if (check.allowed) {
-          const cookieHeader = request.headers.get("cookie");
-          const pdfResponse = await fetch(check.resolvedUrl, {
-            headers: check.isSameOrigin && cookieHeader ? { cookie: cookieHeader } : undefined,
-          });
-          if (pdfResponse.ok) {
-            const pdfArrayBuffer = await pdfResponse.arrayBuffer();
-            pdfBase64 = Buffer.from(pdfArrayBuffer).toString("base64");
-          } else {
-            console.warn(`[notify-email] Aviso: Status ${pdfResponse.status} ao baixar PDF de ${check.resolvedUrl}`);
-          }
+    if (storedPdfRef) {
+      const storagePath = extractSensitiveStoragePath(storedPdfRef, SIGNED_BUCKET);
+      if (storagePath) {
+        const { data: blob, error: dlErr } = await ctx.supabase.storage
+          .from(SIGNED_BUCKET)
+          .download(storagePath);
+        if (!dlErr && blob) {
+          const ab = await blob.arrayBuffer();
+          pdfBase64 = Buffer.from(ab).toString("base64");
         } else {
-          console.warn("[notify-email] URL de PDF fora da lista permitida ignorada.");
+          console.warn("[notify-email] Aviso ao baixar PDF do storage privado:", dlErr?.message);
         }
-      } catch (fetchErr) {
-        console.warn("[notify-email] Aviso ao processar download do PDF para anexo:", fetchErr);
       }
     }
 
@@ -182,10 +142,7 @@ export async function POST(
       .replace(/[\u0300-\u036f]/g, "")
       .replace(/[^a-zA-Z0-9]+/g, "_")}.pdf`;
 
-    const safeLinkUrl =
-      typeof pdfUrl === "string" && pdfUrl.startsWith("http")
-        ? resolveAllowedPdfUrl(pdfUrl, request.url)
-        : null;
+    const safeLinkUrl: { allowed: boolean; resolvedUrl: string } | null = null;
 
     const htmlContent = `
       <div style="font-family: 'Plus Jakarta Sans', Arial, -apple-system, BlinkMacSystemFont, sans-serif; max-width: 600px; margin: 0 auto; padding: 28px 24px; border: 1px solid #e2e8f0; border-radius: 20px; color: #1e293b; background-color: #ffffff;">

@@ -1,5 +1,5 @@
 import { NextResponse } from "next/server";
-import { getSession } from "@/lib/auth/session";
+import { AuthGuardError, requireStaff } from "@/lib/auth/guards";
 import {
   GMAIL_OAUTH_SCOPES,
   PROFESSIONAL_GMAIL_EMAIL,
@@ -12,23 +12,22 @@ import {
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
 
+const GOOGLE_OAUTH_STATE_COOKIE = "google_oauth_state";
+
 export async function GET(request: Request) {
-  const user = await getSession();
-  if (!user) {
+  let ctx: Awaited<ReturnType<typeof requireStaff>>;
+  try {
+    ctx = await requireStaff();
+  } catch (err) {
+    if (err instanceof AuthGuardError) {
+      return NextResponse.json(
+        { success: false, message: err.message },
+        { status: err.status }
+      );
+    }
     return NextResponse.json(
       { success: false, message: "Sessão expirada. Faça login novamente." },
       { status: 401 }
-    );
-  }
-
-  const role = String(user.role || "").toLowerCase().trim();
-  if (role !== "profissional" && role !== "administrador") {
-    return NextResponse.json(
-      {
-        success: false,
-        message: "Apenas profissionais ou administradores podem conectar o Gmail da clínica.",
-      },
-      { status: 403 }
     );
   }
 
@@ -62,7 +61,7 @@ export async function GET(request: Request) {
 
   const returnTo = sanitizeReturnToPath(rawReturnTo, "/clinical");
   const redirectUri = getGmailRedirectUri(request);
-  const state = createSignedOAuthState({ userId: user.id, returnTo });
+  const state = createSignedOAuthState({ userId: ctx.user.id, returnTo });
 
   const authUrl = new URL("https://accounts.google.com/o/oauth2/v2/auth");
   authUrl.searchParams.set("client_id", clientId);
@@ -75,5 +74,16 @@ export async function GET(request: Request) {
   authUrl.searchParams.set("scope", GMAIL_OAUTH_SCOPES.join(" "));
   authUrl.searchParams.set("state", state);
 
-  return NextResponse.redirect(authUrl.toString());
+  const response = NextResponse.redirect(authUrl.toString());
+  response.cookies.set({
+    name: GOOGLE_OAUTH_STATE_COOKIE,
+    value: state,
+    httpOnly: true,
+    sameSite: "lax",
+    secure: process.env.NODE_ENV === "production",
+    path: "/api/auth/google",
+    maxAge: 600,
+  });
+
+  return response;
 }

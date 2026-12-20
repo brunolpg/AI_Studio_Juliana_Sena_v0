@@ -1,36 +1,24 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { createClient } from "@/lib/supabase/server";
-import { getSupabaseAdminClient } from "@/lib/supabase/admin";
-import { getSession } from "@/lib/auth/session";
+import { requireStaff } from "@/lib/auth/guards";
 import { canonicalizeJson, gerarHashSha256, assinarHash } from "@/lib/crypto-payload";
 import type { PopFormData, PopProtocoloCompleto, PopBloco, PopStatus } from "@/types/pop";
 
 /**
- * Validação de sessão e autorização para módulo de POPs:
- * Permite 'administrador' e 'profissional', identificando se é profissional para dados clínicos vinculados.
+ * Validação de sessão e autorização para módulo de POPs via guard central.
  */
 async function checkAuthAndRole() {
-  const serverClient = await createClient();
-  const adminClient = getSupabaseAdminClient();
-  const adminDb = adminClient || serverClient;
+  const ctx = await requireStaff();
+  const isProfissional = ctx.role === "profissional";
 
-  const user = await getSession(serverClient);
-  if (!user) {
-    throw new Error("Usuário não autenticado.");
-  }
-
-  const isProfissional = user.role === "profissional";
-  const isAuthorized = isProfissional || user.role === "administrador";
-
-  if (!isAuthorized) {
-    throw new Error(
-      "Acesso não autorizado. Apenas administradores e profissionais têm permissão para acessar o módulo de POPs."
-    );
-  }
-
-  return { user, profile: { role: user.role }, isProfissional, serverClient, adminDb };
+  return {
+    user: ctx.user,
+    profile: { role: ctx.role },
+    isProfissional,
+    serverClient: ctx.supabase,
+    adminDb: ctx.supabase,
+  };
 }
 
 /**
@@ -432,7 +420,7 @@ export async function salvarPop(dados: PopFormData): Promise<{
 
     const canonicalStr = canonicalizeJson(canonicalPayload);
     const payloadHash = gerarHashSha256(canonicalStr);
-    const assinatura = assinarHash(payloadHash);
+    const { assinatura, algoritmo } = assinarHash(payloadHash);
     const assinadoEm = new Date().toISOString();
 
     const protoRecord = {
@@ -444,7 +432,7 @@ export async function salvarPop(dados: PopFormData): Promise<{
       payload_canonico: canonicalPayload,
       payload_hash: payloadHash,
       assinatura: assinatura,
-      algoritmo: "SHA-256",
+      algoritmo,
       assinado_em: assinadoEm,
       updated_at: new Date().toISOString(),
     };

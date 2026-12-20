@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { isValidCPF, calculateAge } from "@/lib/brazil-data";
+import { safeOptionalStorageUrlOrPathSchema } from "@/lib/validations/storage-url";
 
 /**
  * Enums de domínio para Sexo e Status
@@ -143,7 +144,7 @@ const clientBaseSchema = z
       .nullable()
       .transform((val: string | null | undefined) => (val && val.length > 0 ? val : null)),
 
-    foto_perfil: z.string().nullable().optional(),
+    foto_perfil: safeOptionalStorageUrlOrPathSchema,
   });
 
 export const clientSchema = clientBaseSchema.refine(

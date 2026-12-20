@@ -1,6 +1,5 @@
 import { NextResponse } from "next/server";
-import { getSupabaseAdminClient } from "@/lib/supabase/admin";
-import { denyUnlessStaff } from "@/lib/prescricoes/access";
+import { AuthGuardError, requireStaff } from "@/lib/auth/guards";
 import { sendEmailViaGmail } from "@/lib/google-gmail/gmail-service";
 import {
   buildExamNotificationMessage,
@@ -36,8 +35,15 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const denied = await denyUnlessStaff();
-    if (denied) return denied;
+    let ctx: Awaited<ReturnType<typeof requireStaff>>;
+    try {
+      ctx = await requireStaff();
+    } catch (err) {
+      if (err instanceof AuthGuardError) {
+        return NextResponse.json({ success: false, message: err.message }, { status: err.status });
+      }
+      return NextResponse.json({ success: false, message: "Não autorizado." }, { status: 401 });
+    }
 
     const { id: prescricaoId } = await params;
     const body = await request.json().catch(() => ({}));
@@ -49,13 +55,7 @@ export async function POST(
       );
     }
 
-    const supabase = getSupabaseAdminClient();
-    if (!supabase) {
-      return NextResponse.json(
-        { success: false, message: "Cliente administrativo do Supabase não configurado." },
-        { status: 500 }
-      );
-    }
+    const supabase = ctx.supabase;
 
     const { data: prescRow, error: prescError } = await supabase
       .from("prescricoes_exames")
@@ -84,7 +84,8 @@ export async function POST(
           email,
           cpf,
           idade,
-          status
+          status,
+          deleted_at
         )
       `)
       .eq("id", prescricaoId)
@@ -112,9 +113,17 @@ export async function POST(
       cpf?: string;
       idade?: number | string;
       status?: string;
+      deleted_at?: string | null;
     } | null = Array.isArray(prescRow.pacientes)
       ? prescRow.pacientes[0] || null
       : (prescRow.pacientes as any) || null;
+
+    if (pacienteRow?.deleted_at) {
+      return NextResponse.json(
+        { success: false, message: "Paciente não encontrado ou inativo." },
+        { status: 404 }
+      );
+    }
 
     if (!pacienteRow && prescRow.paciente_id) {
       const { data: fallbackPaciente } = await supabase

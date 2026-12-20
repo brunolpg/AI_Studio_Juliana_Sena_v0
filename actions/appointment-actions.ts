@@ -3,6 +3,17 @@
 import { revalidatePath } from "next/cache";
 import { createClient } from "@/lib/supabase/server";
 import {
+  AuthGuardError,
+  assertPatientAccess,
+  requireAuth,
+  requireStaff,
+} from "@/lib/auth/guards";
+import {
+  safeOptionalStorageUrlOrPathSchema,
+  safeStorageArraySchema,
+  safeStorageUrlOrPathSchema,
+} from "@/lib/validations/storage-url";
+import {
   isAllowedAppointmentDay,
   getAllowedSlotsForDate,
   getAllowedStartTimesForDate,
@@ -18,7 +29,6 @@ import {
 import { createAppointmentSchema } from "@/lib/validations/appointment-schema";
 import {
   createGoogleCalendarEvent,
-  deleteGoogleCalendarEvent,
   updateGoogleCalendarEvent,
   listGoogleCalendarEventsForDate,
   generateGoogleCalendarTemplateUrl,
@@ -38,63 +48,16 @@ export interface AuthenticatedUserContext {
 export async function getAuthenticatedUserContext(
   existingSupabase?: NonNullable<Awaited<ReturnType<typeof createClient>>> | null
 ): Promise<AuthenticatedUserContext | null> {
-  const supabase = existingSupabase ?? (await createClient());
-  if (!supabase) return null;
-  const { data: { user: authUser } } = await supabase.auth.getUser();
-  if (!authUser) return null;
-
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("role")
-    .eq("id", authUser.id)
-    .maybeSingle();
-
-  const rawRole = String(profile?.role || authUser.user_metadata?.role || "").toLowerCase().trim();
-  let role: UserRole;
-  if (rawRole === "profissional") {
-    role = "profissional";
-  } else if (rawRole === "administrador" || rawRole === "admin") {
-    role = "administrador";
-  } else if (rawRole === "paciente") {
-    role = "paciente";
-  } else {
-    role = authUser.email?.toLowerCase() === "brunolpg@gmail.com" ? "administrador" : "paciente";
+  try {
+    const ctx = await requireAuth(existingSupabase);
+    return {
+      user: ctx.user,
+      role: ctx.role,
+      patientId: ctx.patientId,
+    };
+  } catch {
+    return null;
   }
-
-  let patientId: string | null = null;
-  if (role === "paciente") {
-    const userEmail = (authUser.email || "").toLowerCase().trim();
-
-    // Identifica o paciente vinculado através de user_id ou email (com deleted_at IS NULL)
-    let patientQuery = supabase
-      .from("pacientes")
-      .select("id")
-      .is("deleted_at", null);
-
-    if (authUser.id && userEmail) {
-      patientQuery = patientQuery.or(`user_id.eq.${authUser.id},email.ilike.${userEmail}`);
-    } else if (authUser.id) {
-      patientQuery = patientQuery.eq("user_id", authUser.id);
-    } else if (userEmail) {
-      patientQuery = patientQuery.ilike("email", userEmail);
-    }
-
-    const { data: patientRow } = await patientQuery.limit(1).maybeSingle();
-    if (patientRow?.id) {
-      patientId = patientRow.id;
-    }
-  }
-
-  return {
-    user: authUser,
-    role,
-    patientId,
-  };
-}
-
-async function getAuthUserRole(): Promise<UserRole | null> {
-  const ctx = await getAuthenticatedUserContext();
-  return ctx?.role || null;
 }
 
 function getTodayString(): string {
@@ -239,13 +202,8 @@ export async function getAppointmentsAction(
   filter: AppointmentFilter = {}
 ): Promise<ActionResponse<PaginatedResult<Appointment>>> {
   try {
-    const supabase = await createClient();
-    if (!supabase) {
-      return {
-        success: false,
-        message: "Cliente Supabase não configurado. Verifique as credenciais no .env.local.",
-      };
-    }
+    const authCtx = await requireAuth();
+    const supabase = authCtx.supabase;
 
     const {
       search = "",
@@ -256,14 +214,13 @@ export async function getAppointmentsAction(
       clientId: requestedClientId,
     } = filter;
 
-    const authCtx = await getAuthenticatedUserContext(supabase);
-    const isPatientRole = authCtx?.role === "paciente";
+    const isPatientRole = authCtx.role === "paciente";
 
     // 0. Isolamento Estrito de Segurança por Paciente:
     // Se o usuário autenticado possuir perfil/role 'paciente', nunca permita buscar todos os agendamentos sem essa restrição de ID do paciente.
     let targetClientId: string | null = null;
     if (isPatientRole) {
-      targetClientId = authCtx?.patientId || null;
+      targetClientId = authCtx.patientId || null;
       if (!targetClientId) {
         // Paciente logado sem ficha clínica associada não deve visualizar agendamentos de terceiros
         return {
@@ -451,6 +408,9 @@ export async function getAppointmentsAction(
       },
     };
   } catch (error) {
+    if (error instanceof AuthGuardError) {
+      return { success: false, message: error.message };
+    }
     console.error("Erro inesperado ao listar agendamentos:", error);
     return {
       success: false,
@@ -475,24 +435,14 @@ export interface PatientSummary {
  */
 export async function getActivePatientsForSchedulingAction(): Promise<ActionResponse<PatientSummary[]>> {
   try {
-    const supabase = await createClient();
-    if (!supabase) {
-      return {
-        success: true,
-        data: [],
-      };
-    }
+    const authCtx = await requireStaff();
+    const supabase = authCtx.supabase;
 
-    const [patientsRes, authCtx] = await Promise.all([
-      supabase
-        .from("pacientes")
-        .select("id, nome, cpf, email, telefone")
-        .is("deleted_at", null)
-        .order("nome", { ascending: true }),
-      getAuthenticatedUserContext(supabase),
-    ]);
-
-    const { data, error } = patientsRes;
+    const { data, error } = await supabase
+      .from("pacientes")
+      .select("id, nome, cpf, email, telefone")
+      .is("deleted_at", null)
+      .order("nome", { ascending: true });
 
     if (error) {
       console.error("Erro ao buscar pacientes no Supabase:", error.message);
@@ -503,7 +453,7 @@ export async function getActivePatientsForSchedulingAction(): Promise<ActionResp
       };
     }
 
-    const isAdminRole = authCtx?.role === "administrador";
+    const isAdminRole = authCtx.isAdmin;
 
     const patientRows = (data as any[]) || [];
     const emails = Array.from(
@@ -552,6 +502,9 @@ export async function getActivePatientsForSchedulingAction(): Promise<ActionResp
       data: (enriched as PatientSummary[]) || [],
     };
   } catch (err) {
+    if (err instanceof AuthGuardError) {
+      return { success: false, message: err.message, data: [] };
+    }
     console.error("Erro interno ao buscar pacientes no Supabase:", err);
     return {
       success: false,
@@ -586,9 +539,9 @@ export async function getTimeSlotsForDateAction(
 ): Promise<ActionResponse<TimeSlot[]>> {
   let isAdmin = false;
   try {
-    const supabase = await createClient();
-    const authCtx = await getAuthenticatedUserContext(supabase);
-    isAdmin = authCtx?.role === "administrador" || authCtx?.role === "profissional";
+    const authCtx = await requireAuth();
+    const supabase = authCtx.supabase;
+    isAdmin = authCtx.isStaff;
 
     if (!dateStr || !isAllowedAppointmentDay(dateStr, isAdmin)) {
       const schedule = getDayScheduleDescription(dateStr, isAdmin);
@@ -605,10 +558,10 @@ export async function getTimeSlotsForDateAction(
 
     const [dbRes, googleRes] = await Promise.all([
       supabase
-        ? supabase
-            .from("appointments")
-            .select(
-              `
+        .from("appointments")
+        .select(
+          isAdmin
+            ? `
                 id,
                 horario_inicio,
                 horario_fim,
@@ -618,10 +571,15 @@ export async function getTimeSlotsForDateAction(
                   nome
                 )
               `
-            )
-            .eq("data", dateStr)
-            .neq("status", "Cancelado")
-        : Promise.resolve({ data: null, error: null }),
+            : `
+                id,
+                horario_inicio,
+                horario_fim,
+                status
+              `
+        )
+        .eq("data", dateStr)
+        .neq("status", "Cancelado"),
       listGoogleCalendarEventsForDate(dateStr),
     ]);
 
@@ -652,7 +610,9 @@ export async function getTimeSlotsForDateAction(
           endSlot,
           label,
           isOccupied: true,
-          occupiedPatientName: patientData?.nome || "Consulta Agendada",
+          occupiedPatientName: isAdmin
+            ? patientData?.nome || "Consulta Agendada"
+            : "Horário Ocupado",
         };
       }
 
@@ -669,7 +629,9 @@ export async function getTimeSlotsForDateAction(
           endSlot,
           label,
           isOccupied: true,
-          occupiedPatientName: googleMatch.summary || "Google Agenda",
+          occupiedPatientName: isAdmin
+            ? googleMatch.summary || "Google Agenda"
+            : "Horário Ocupado",
         };
       }
 
@@ -686,6 +648,9 @@ export async function getTimeSlotsForDateAction(
       data: timeSlots,
     };
   } catch (error) {
+    if (error instanceof AuthGuardError) {
+      return { success: false, message: error.message, data: [] };
+    }
     console.error("Erro ao calcular time slots:", error);
     // Em caso de erro transitório, devolve a grade padrão desocupada para não bloquear a UI
     const fallbackSlots = getAllowedSlotsForDate(dateStr, isAdmin).map((s) => ({
@@ -707,14 +672,20 @@ export async function syncAndRefreshSlotsAction(
   dateStr: string
 ): Promise<ActionResponse<TimeSlot[]>> {
   try {
-    try {
-      await performFullSync();
-    } catch (syncErr) {
-      console.warn("[syncAndRefreshSlotsAction] Aviso na sincronização do Google Calendar:", syncErr);
+    const authCtx = await requireAuth();
+    if (authCtx.isStaff) {
+      try {
+        await performFullSync();
+      } catch (syncErr) {
+        console.warn("[syncAndRefreshSlotsAction] Aviso na sincronização do Google Calendar:", syncErr);
+      }
     }
 
     return await getTimeSlotsForDateAction(dateStr);
   } catch (err: any) {
+    if (err instanceof AuthGuardError) {
+      return { success: false, message: err.message, data: [] };
+    }
     console.error("[syncAndRefreshSlotsAction] Erro:", err);
     return await getTimeSlotsForDateAction(dateStr);
   }
@@ -727,12 +698,30 @@ export async function createAppointmentAction(
   input: AppointmentInput
 ): Promise<ActionResponse<Appointment>> {
   try {
-    const authCtx = await getAuthenticatedUserContext();
-    const userRole = authCtx?.role || null;
-    const isAdmin = userRole === "administrador" || userRole === "profissional";
+    const authCtx = await requireAuth();
+    const supabase = authCtx.supabase;
+    const userRole = authCtx.role;
+    const isStaff = authCtx.isStaff;
+
+    // Para pacientes, força client_id estritamente para o paciente autenticado
+    let resolvedClientId = input.client_id;
+    if (userRole === "paciente") {
+      if (!authCtx.patientId) {
+        return {
+          success: false,
+          message: "Cadastro de paciente não vinculado a esta conta. Entre em contato com a clínica.",
+        };
+      }
+      resolvedClientId = authCtx.patientId;
+    }
+
+    const sanitizedInput: AppointmentInput = {
+      ...input,
+      client_id: resolvedClientId,
+    };
 
     // 0. Validação estrita via Zod Schema conforme o perfil autenticado
-    const validationResult = createAppointmentSchema(isAdmin).safeParse(input);
+    const validationResult = createAppointmentSchema(isStaff).safeParse(sanitizedInput);
     if (!validationResult.success) {
       const firstErrorMessage =
         validationResult.error.issues[0]?.message ||
@@ -743,18 +732,46 @@ export async function createAppointmentAction(
       };
     }
 
+    const receiptValidation = safeOptionalStorageUrlOrPathSchema.safeParse(
+      input.comprovante_url
+    );
+    if (!receiptValidation.success) {
+      return {
+        success: false,
+        message:
+          receiptValidation.error.issues[0]?.message ||
+          "URL ou caminho do comprovante inválido.",
+      };
+    }
+    const validatedReceiptRef = receiptValidation.data;
+
+    // Garante que o paciente alvo existe e está ativo (deleted_at IS NULL)
+    const { data: activePatient } = await supabase
+      .from("pacientes")
+      .select("id, nome, email, telefone")
+      .eq("id", resolvedClientId)
+      .is("deleted_at", null)
+      .maybeSingle();
+
+    if (!activePatient) {
+      return {
+        success: false,
+        message: "Paciente não encontrado ou inativo.",
+      };
+    }
+
     // Validação estrita de antecedência mínima de 2 dias corridos apenas para o perfil "paciente"
     if (userRole === "paciente") {
       const todayStr = getTodaySaoPauloDateString();
       const partsToday = todayStr.split("-").map(Number);
       const partsTarget = input.data.split("-").map(Number);
-      
+
       const dToday = new Date(partsToday[0], partsToday[1] - 1, partsToday[2]);
       const dTarget = new Date(partsTarget[0], partsTarget[1] - 1, partsTarget[2]);
-      
+
       const diffTime = dTarget.getTime() - dToday.getTime();
       const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
-      
+
       if (diffDays < 2) {
         return {
           success: false,
@@ -764,55 +781,79 @@ export async function createAppointmentAction(
     }
 
     // 1. Validação rígida do dia da semana conforme o perfil
-    if (!isAllowedAppointmentDay(input.data, isAdmin)) {
+    if (!isAllowedAppointmentDay(input.data, isStaff)) {
       return {
         success: false,
-        message: isAdmin
+        message: isStaff
           ? "Atendimentos disponíveis de segunda-feira a sábado (sem expediente aos domingos)."
           : "Atendimentos disponíveis apenas às segundas-feiras, quintas-feiras e sábados.",
       };
     }
 
     // 2. Validação rígida do horário conforme o dia e perfil
-    const allowedTimes = getAllowedStartTimesForDate(input.data, isAdmin);
+    const allowedTimes = getAllowedStartTimesForDate(input.data, isStaff);
     if (!allowedTimes.includes(input.horario_inicio)) {
-      const schedule = getDayScheduleDescription(input.data, isAdmin);
+      const schedule = getDayScheduleDescription(input.data, isStaff);
       return {
         success: false,
         message: `Horário fora da grade de atendimento permitida para ${schedule.dayName} (${schedule.hoursDescription}).`,
       };
     }
 
-    const supabase = await createClient();
-    if (!supabase) {
+    // Busca duração e valor diretamente na tabela procedimentos do banco de dados
+    let dbProc: { id: string; procedimento: string; duracao?: number | null; valor?: number | null } | null = null;
+    if (input.procedimento_id) {
+      const { data } = await supabase
+        .from("procedimentos")
+        .select("id, procedimento, duracao, valor")
+        .eq("id", input.procedimento_id)
+        .maybeSingle();
+      dbProc = data;
+    }
+    if (!dbProc && input.procedimento) {
+      const { data } = await supabase
+        .from("procedimentos")
+        .select("id, procedimento, duracao, valor")
+        .ilike("procedimento", input.procedimento.trim())
+        .maybeSingle();
+      dbProc = data;
+    }
+
+    const matchedProc = PROCEDIMENTOS_CADASTRAIS.find(
+      (p) => p.procedimento.toLowerCase().trim() === input.procedimento.toLowerCase().trim()
+    );
+
+    const duracaoHoras = dbProc?.duracao
+      ? Number(dbProc.duracao)
+      : matchedProc?.duracao
+        ? Number(matchedProc.duracao)
+        : 1;
+
+    const dbProcedureValor =
+      dbProc?.valor !== undefined && dbProc?.valor !== null && Number(dbProc.valor) > 0
+        ? Number(dbProc.valor)
+        : null;
+
+    if (!isStaff && dbProcedureValor === null) {
       return {
         success: false,
-        message: "Banco de dados Supabase não configurado. Verifique as credenciais no .env.local.",
+        message: "Procedimento não encontrado na tabela oficial de valores da clínica.",
       };
     }
 
-    // Busca a duração do procedimento cadastrado (padrão: 1 hora)
-    let duracaoHoras = 1;
-    const matchedProc = PROCEDIMENTOS_CADASTRAIS.find(p => p.procedimento === input.procedimento);
-    if (matchedProc) {
-      duracaoHoras = Number(matchedProc.duracao);
-    } else {
-      const { data: dbProc } = await supabase
-        .from("procedimentos")
-        .select("duracao")
-        .eq("procedimento", input.procedimento)
-        .maybeSingle();
-      if (dbProc?.duracao) {
-        duracaoHoras = Number(dbProc.duracao);
-      }
-    }
+    const resolvedValorCobrado = isStaff
+      ? (dbProcedureValor ?? (matchedProc?.valor ? Number(matchedProc.valor) : null))
+      : dbProcedureValor;
+
+    const resolvedProcedimentoId = dbProc?.id || input.procedimento_id || null;
+    const resolvedProcedimentoNome = dbProc?.procedimento || input.procedimento;
 
     // Calcula horário fim com base na duração real do procedimento (suporte a slots de 30m)
     const calculated_horario_fim = calculateEndTime(
       input.horario_inicio,
       getDurationInMinutes(duracaoHoras)
     );
-    const horario_fim = input.horario_fim || calculated_horario_fim;
+    const horario_fim = isStaff && input.horario_fim ? input.horario_fim : calculated_horario_fim;
 
     // 3. Verificação de conflito no Supabase (horário já reservado na data com status != Cancelado)
     const { data: conflict } = await supabase
@@ -834,15 +875,19 @@ export async function createAppointmentAction(
     let googleHtmlLink: string | null = null;
     let syncedWithGoogle = false;
 
+    const patientName = activePatient.nome || input.client_nome;
+    const patientEmail = activePatient.email || input.client_email || "";
+    const patientPhone = activePatient.telefone || input.client_telefone || "";
+
     // 4. Integração com a Google Calendar API (erros externos NUNCA impedem a inserção no Supabase)
     if (input.sync_google) {
       try {
         const gcalRes = await createGoogleCalendarEvent({
-          patientName: input.client_nome,
-          patientEmail: input.client_email || "",
-          patientPhone: input.client_telefone || "",
-          procedimento: input.procedimento,
-          procedimento_id: input.procedimento_id || null,
+          patientName,
+          patientEmail,
+          patientPhone,
+          procedimento: resolvedProcedimentoNome,
+          procedimento_id: resolvedProcedimentoId,
           date: input.data,
           startTime: input.horario_inicio,
           endTime: horario_fim,
@@ -866,10 +911,10 @@ export async function createAppointmentAction(
     if (!googleHtmlLink) {
       try {
         googleHtmlLink = safeGenerateGoogleCalendarTemplateUrl({
-          patientName: input.client_nome,
-          patientEmail: input.client_email || "",
-          patientPhone: input.client_telefone || "",
-          procedimento: input.procedimento,
+          patientName,
+          patientEmail,
+          patientPhone,
+          procedimento: resolvedProcedimentoNome,
           date: input.data,
           startTime: input.horario_inicio,
           endTime: horario_fim,
@@ -881,25 +926,36 @@ export async function createAppointmentAction(
       }
     }
 
+    // Integridade financeira e de status:
+    // Pacientes SEMPRE criam com status='Pendente', status_pagamento='Pendente',
+    // valor_cobrado lido de procedimentos.valor e transacao_id ignorado.
+    const resolvedStatus = isStaff ? "Confirmado" : "Pendente";
+    const resolvedStatusPagamento = isStaff
+      ? (input.status_pagamento || "Pendente")
+      : "Pendente";
+
+    const insertPayload: Record<string, unknown> = {
+      client_id: resolvedClientId,
+      data: input.data,
+      horario_inicio: input.horario_inicio,
+      horario_fim,
+      procedimento: resolvedProcedimentoNome,
+      procedimento_id: resolvedProcedimentoId,
+      observacoes: input.observacoes || null,
+      status: resolvedStatus,
+      status_pagamento: resolvedStatusPagamento,
+      metodo_pagamento: input.metodo_pagamento || "pix_manual",
+      comprovante_url: validatedReceiptRef,
+      valor_cobrado: resolvedValorCobrado,
+      google_event_id: googleEventId,
+      google_html_link: googleHtmlLink,
+      synced_with_google: syncedWithGoogle,
+    };
+
     // 5. Inserção definitiva na tabela appointments do Supabase
     const { data: inserted, error: insertError } = await supabase
       .from("appointments")
-      .insert({
-        client_id: input.client_id,
-        data: input.data,
-        horario_inicio: input.horario_inicio,
-        horario_fim,
-        procedimento: input.procedimento,
-        procedimento_id: input.procedimento_id || null,
-        observacoes: input.observacoes || null,
-        status: "Confirmado",
-        status_pagamento: input.status_pagamento || "Pendente",
-        metodo_pagamento: input.metodo_pagamento || "pix_manual",
-        comprovante_url: input.comprovante_url || null,
-        google_event_id: googleEventId,
-        google_html_link: googleHtmlLink,
-        synced_with_google: syncedWithGoogle,
-      })
+      .insert(insertPayload)
       .select(
         `
           id,
@@ -911,6 +967,9 @@ export async function createAppointmentAction(
           procedimento_id,
           observacoes,
           status,
+          status_pagamento,
+          metodo_pagamento,
+          comprovante_url,
           google_event_id,
           google_html_link,
           synced_with_google,
@@ -930,26 +989,26 @@ export async function createAppointmentAction(
       console.error("Erro Supabase createAppointmentAction:", insertError);
       return {
         success: false,
-        message: `Erro ao gravar agendamento no Supabase: ${insertError.message}. Certifique-se de aplicar a migration em sql/supabase-appointments-schema.sql.`,
+        message: `Erro ao gravar agendamento no Supabase: ${insertError.message}.`,
       };
     }
 
     const newAppointment = mapRowToAppointment(
       inserted as unknown as RawAppointmentRow,
       undefined,
-      userRole === "administrador"
+      authCtx.isAdmin
     );
 
     // Dispara notificações administrativas em segundo plano (assíncrono / não-bloqueante)
     sendNewAppointmentAdminNotification({
-      patientName: newAppointment.client_nome || input.client_nome,
-      patientEmail: newAppointment.client_email || input.client_email,
-      patientPhone: newAppointment.client_telefone || input.client_telefone,
+      patientName: newAppointment.client_nome || patientName,
+      patientEmail: newAppointment.client_email || patientEmail,
+      patientPhone: newAppointment.client_telefone || patientPhone,
       data: input.data,
       horario_inicio: input.horario_inicio,
       horario_fim,
-      procedimento: input.procedimento,
-      valor: matchedProc?.valor,
+      procedimento: resolvedProcedimentoNome,
+      valor: resolvedValorCobrado ?? undefined,
       observacoes: input.observacoes,
     }).catch((err) => {
       console.warn("[actions/appointment-actions] Notificação em 2º plano omitida:", err);
@@ -963,6 +1022,9 @@ export async function createAppointmentAction(
       data: newAppointment,
     };
   } catch (error) {
+    if (error instanceof AuthGuardError) {
+      return { success: false, message: error.message };
+    }
     console.error("Erro inesperado ao criar agendamento:", error);
     return {
       success: false,
@@ -978,21 +1040,8 @@ export async function cancelAppointmentAction(
   appointmentId: string
 ): Promise<ActionResponse<void>> {
   try {
-    const userRole = await getAuthUserRole();
-    if (userRole === "paciente") {
-      return {
-        success: false,
-        message: "Pacientes não têm permissão para cancelar agendamentos pelo portal. Favor entrar em contato diretamente com a clínica.",
-      };
-    }
-
-    const supabase = await createClient();
-    if (!supabase) {
-      return {
-        success: false,
-        message: "Banco de dados Supabase não configurado.",
-      };
-    }
+    const authCtx = await requireStaff();
+    const supabase = authCtx.supabase;
 
     // 1. Busca dados do agendamento para verificar existência e ID do evento Google
     const { data: current, error: getError } = await supabase
@@ -1044,6 +1093,9 @@ export async function cancelAppointmentAction(
       message: "Agendamento cancelado com sucesso no Supabase.",
     };
   } catch (error) {
+    if (error instanceof AuthGuardError) {
+      return { success: false, message: error.message };
+    }
     console.error("Erro inesperado ao cancelar agendamento:", error);
     return {
       success: false,
@@ -1060,21 +1112,22 @@ export async function updateAppointmentAction(
   updates: Partial<Pick<Appointment, "data" | "horario_inicio" | "procedimento" | "observacoes" | "status" | "anexos_clinicos" | "status_pagamento">>
 ): Promise<ActionResponse<Appointment>> {
   try {
-    const authCtx = await getAuthenticatedUserContext();
-    const userRole = authCtx?.role || null;
-    const isAdmin = userRole === "administrador" || userRole === "profissional";
-    if (updates.status === "Cancelado" && userRole === "paciente") {
+    const authCtx = await requireAuth();
+    const supabase = authCtx.supabase;
+    const userRole = authCtx.role;
+    const isStaff = authCtx.isStaff;
+
+    if (!isStaff && updates.status === "Cancelado") {
       return {
         success: false,
         message: "Pacientes não têm permissão para cancelar agendamentos pelo portal. Favor entrar em contato diretamente com a clínica.",
       };
     }
 
-    const supabase = await createClient();
-    if (!supabase) {
+    if (!isStaff && updates.status_pagamento !== undefined) {
       return {
         success: false,
-        message: "Banco de dados Supabase não configurado.",
+        message: "Apenas a equipe da clínica pode alterar o status de pagamento.",
       };
     }
 
@@ -1116,6 +1169,9 @@ export async function updateAppointmentAction(
       };
     }
 
+    // Anti-IDOR: paciente só pode atualizar agendamentos próprios
+    await assertPatientAccess(current.client_id, supabase);
+
     const targetDate = updates.data || current.data;
     const targetStart = updates.horario_inicio || current.horario_inicio;
 
@@ -1124,13 +1180,13 @@ export async function updateAppointmentAction(
       const todayStr = getTodaySaoPauloDateString();
       const partsToday = todayStr.split("-").map(Number);
       const partsTarget = updates.data.split("-").map(Number);
-      
+
       const dToday = new Date(partsToday[0], partsToday[1] - 1, partsToday[2]);
       const dTarget = new Date(partsTarget[0], partsTarget[1] - 1, partsTarget[2]);
-      
+
       const diffTime = dTarget.getTime() - dToday.getTime();
       const diffDays = Math.round(diffTime / (1000 * 60 * 60 * 24));
-      
+
       if (diffDays < 2) {
         return {
           success: false,
@@ -1140,10 +1196,10 @@ export async function updateAppointmentAction(
     }
 
     // Validação rígida de dia permitido na edição/reagendamento
-    if (updates.data && !isAllowedAppointmentDay(targetDate, isAdmin)) {
+    if (updates.data && !isAllowedAppointmentDay(targetDate, isStaff)) {
       return {
         success: false,
-        message: isAdmin
+        message: isStaff
           ? "Atendimentos disponíveis de segunda-feira a sábado (sem expediente aos domingos)."
           : "Atendimentos disponíveis apenas às segundas-feiras, quintas-feiras e sábados.",
       };
@@ -1152,9 +1208,9 @@ export async function updateAppointmentAction(
     // Validação rígida de horário permitido na edição/reagendamento
     if (
       (updates.data || updates.horario_inicio) &&
-      !getAllowedStartTimesForDate(targetDate, isAdmin).includes(targetStart)
+      !getAllowedStartTimesForDate(targetDate, isStaff).includes(targetStart)
     ) {
-      const schedule = getDayScheduleDescription(targetDate, isAdmin);
+      const schedule = getDayScheduleDescription(targetDate, isStaff);
       return {
         success: false,
         message: `Horário fora da grade de atendimento permitida para ${schedule.dayName} (${schedule.hoursDescription}).`,
@@ -1180,39 +1236,58 @@ export async function updateAppointmentAction(
       }
     }
 
+    const effectiveProcedimento = isStaff && updates.procedimento ? updates.procedimento : current.procedimento;
+
     let targetEnd = current.horario_fim;
-    if (updates.horario_inicio || updates.procedimento) {
-      const procName = updates.procedimento || current.procedimento;
-      const matchedProc = PROCEDIMENTOS_CADASTRAIS.find(p => p.procedimento === procName);
+    if (updates.horario_inicio || (isStaff && updates.procedimento)) {
+      const matchedProc = PROCEDIMENTOS_CADASTRAIS.find((p) => p.procedimento === effectiveProcedimento);
       const duracaoMinutos = getDurationInMinutes(matchedProc?.duracao);
-      
+
       const startSlot = updates.horario_inicio || current.horario_inicio;
       targetEnd = calculateEndTime(startSlot, duracaoMinutos);
     }
 
+    // Allowlist estrita de campos atualizáveis (evita alteração de valores, transacao_id ou status_pagamento por paciente)
     const payloadToUpdate: Record<string, unknown> = {
-      ...updates,
       horario_fim: targetEnd,
       updated_at: new Date().toISOString(),
     };
 
+    if (updates.data !== undefined) payloadToUpdate.data = updates.data;
+    if (updates.horario_inicio !== undefined) payloadToUpdate.horario_inicio = updates.horario_inicio;
+    if (updates.observacoes !== undefined) payloadToUpdate.observacoes = updates.observacoes;
+
+    if (isStaff) {
+      if (updates.procedimento !== undefined) payloadToUpdate.procedimento = updates.procedimento;
+      if (updates.status !== undefined) payloadToUpdate.status = updates.status;
+      if (updates.status_pagamento !== undefined) {
+        payloadToUpdate.status_pagamento = updates.status_pagamento;
+      }
+    }
+
     if (updates.anexos_clinicos !== undefined) {
-      if (userRole === "administrador") {
+      const parsedAnexos = safeStorageArraySchema.safeParse(updates.anexos_clinicos);
+      if (!parsedAnexos.success) {
+        return {
+          success: false,
+          message:
+            parsedAnexos.error.issues[0]?.message ||
+            "URL ou caminho de anexo clínico inválido.",
+        };
+      }
+
+      if (authCtx.isAdmin) {
         // Preserva fotos clínicas já anexadas e permite apenas documentos não-imagem pelo perfil administrador
         const existingImages = Array.isArray((current as any).anexos_clinicos)
           ? (current as any).anexos_clinicos.filter((u: string) => isImageAttachmentUrl(u))
           : [];
-        const safeNonImageUpdates = updates.anexos_clinicos.filter(
+        const safeNonImageUpdates = parsedAnexos.data.filter(
           (u: string) => !isImageAttachmentUrl(u)
         );
         payloadToUpdate.anexos_clinicos = [...existingImages, ...safeNonImageUpdates];
       } else {
-        payloadToUpdate.anexos_clinicos = updates.anexos_clinicos;
+        payloadToUpdate.anexos_clinicos = parsedAnexos.data;
       }
-    }
-
-    if ((updates as any).status_pagamento !== undefined) {
-      payloadToUpdate.status_pagamento = (updates as any).status_pagamento;
     }
 
     // 3. Atualiza no Supabase
@@ -1231,6 +1306,9 @@ export async function updateAppointmentAction(
           procedimento_id,
           observacoes,
           status,
+          status_pagamento,
+          metodo_pagamento,
+          comprovante_url,
           google_event_id,
           google_html_link,
           synced_with_google,
@@ -1257,7 +1335,7 @@ export async function updateAppointmentAction(
     const mapped = mapRowToAppointment(
       updated as unknown as RawAppointmentRow,
       undefined,
-      userRole === "administrador"
+      authCtx.isAdmin
     );
 
     // 4. Sincroniza atualização no Google Calendar se houver evento vinculado
@@ -1271,7 +1349,7 @@ export async function updateAppointmentAction(
           patientName: patientData?.nome || "Paciente",
           patientEmail: patientData?.email || "",
           patientPhone: patientData?.telefone || "",
-          procedimento: updates.procedimento || current.procedimento,
+          procedimento: effectiveProcedimento,
           date: targetDate,
           startTime: targetStart,
           endTime: targetEnd,
@@ -1285,7 +1363,7 @@ export async function updateAppointmentAction(
             .from("appointments")
             .update({ synced_with_google: syncResult.synced })
             .eq("id", appointmentId);
-          
+
           // Atualiza a resposta de retorno para refletir o estado de sincronização correto
           mapped.synced_with_google = syncResult.synced;
         }
@@ -1302,6 +1380,9 @@ export async function updateAppointmentAction(
       data: mapped,
     };
   } catch (error) {
+    if (error instanceof AuthGuardError) {
+      return { success: false, message: error.message };
+    }
     console.error("Erro inesperado ao atualizar agendamento:", error);
     return {
       success: false,
@@ -1377,21 +1458,50 @@ export async function updateAppointmentReceiptAction({
   appointmentId: string;
   receiptUrl: string;
 }) {
-  const supabase = await createClient();
-  if (!supabase) return { success: false, message: 'Supabase não conectado.' };
+  try {
+    const authCtx = await requireAuth();
+    const supabase = authCtx.supabase;
 
-  const { error } = await supabase
-    .from('appointments')
-    .update({
-      comprovante_url: receiptUrl,
-      status_pagamento: 'Em Análise',
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', appointmentId);
+    const parsedReceipt = safeStorageUrlOrPathSchema.safeParse(receiptUrl);
+    if (!parsedReceipt.success) {
+      return {
+        success: false,
+        message:
+          parsedReceipt.error.issues[0]?.message ||
+          "URL ou caminho do comprovante inválido.",
+      };
+    }
 
-  if (error) return { success: false, message: error.message };
-  revalidatePath('/agendamentos');
-  return { success: true, message: 'Recibo enviado com sucesso!' };
+    const { data: apt, error: aptErr } = await supabase
+      .from("appointments")
+      .select("id, client_id")
+      .eq("id", appointmentId)
+      .maybeSingle();
+
+    if (aptErr || !apt) {
+      return { success: false, message: "Agendamento não encontrado." };
+    }
+
+    await assertPatientAccess(apt.client_id, supabase);
+
+    const { error } = await supabase
+      .from("appointments")
+      .update({
+        comprovante_url: parsedReceipt.data,
+        status_pagamento: "Em Análise",
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", appointmentId);
+
+    if (error) return { success: false, message: error.message };
+    revalidatePath("/agendamentos");
+    return { success: true, message: "Recibo enviado com sucesso!" };
+  } catch (err) {
+    if (err instanceof AuthGuardError) {
+      return { success: false, message: err.message };
+    }
+    return { success: false, message: "Erro ao atualizar comprovante do agendamento." };
+  }
 }
 
 export async function addAppointmentAttachmentsAction({
@@ -1401,48 +1511,70 @@ export async function addAppointmentAttachmentsAction({
   appointmentId: string;
   newAttachmentUrls: string[];
 }) {
-  const supabase = await createClient();
-  if (!supabase) return { success: false, message: 'Supabase não conectado.' };
+  try {
+    const authCtx = await requireAuth();
+    const supabase = authCtx.supabase;
 
-  // 1. Busca os anexos atuais
-  const { data: current, error: fetchErr } = await supabase
-    .from('appointments')
-    .select('anexos_clinicos')
-    .eq('id', appointmentId)
-    .single();
+    const parsedUrls = safeStorageArraySchema.safeParse(newAttachmentUrls);
+    if (!parsedUrls.success) {
+      return {
+        success: false,
+        message:
+          parsedUrls.error.issues[0]?.message ||
+          "URL ou caminho de anexo inválido.",
+      };
+    }
 
-  if (fetchErr) return { success: false, message: fetchErr.message };
+    // 1. Busca os anexos atuais e verifica posse
+    const { data: current, error: fetchErr } = await supabase
+      .from("appointments")
+      .select("client_id, anexos_clinicos")
+      .eq("id", appointmentId)
+      .single();
 
-  const authCtx = await getAuthenticatedUserContext();
-  const filteredAttachmentUrls =
-    authCtx?.role === "administrador"
-      ? newAttachmentUrls.filter((u) => !isImageAttachmentUrl(u))
-      : newAttachmentUrls;
+    if (fetchErr || !current) {
+      return { success: false, message: fetchErr?.message || "Agendamento não encontrado." };
+    }
 
-  if (authCtx?.role === "administrador" && filteredAttachmentUrls.length === 0 && newAttachmentUrls.length > 0) {
-    return { success: false, message: 'Acesso às fotos de pacientes restrito ao profissional de saúde.' };
+    await assertPatientAccess(current.client_id, supabase);
+
+    const filteredAttachmentUrls = authCtx.isAdmin
+      ? parsedUrls.data.filter((u) => !isImageAttachmentUrl(u))
+      : parsedUrls.data;
+
+    if (authCtx.isAdmin && filteredAttachmentUrls.length === 0 && parsedUrls.data.length > 0) {
+      return {
+        success: false,
+        message: "Acesso às fotos de pacientes restrito ao profissional de saúde.",
+      };
+    }
+
+    const currentList: string[] = current?.anexos_clinicos || [];
+    if (currentList.length + filteredAttachmentUrls.length > 3) {
+      return { success: false, message: "O limite máximo é de 3 arquivos por agendamento." };
+    }
+
+    const updatedList = [...currentList, ...filteredAttachmentUrls];
+
+    const { error: updateErr } = await supabase
+      .from("appointments")
+      .update({
+        anexos_clinicos: updatedList,
+        updated_at: new Date().toISOString(),
+      })
+      .eq("id", appointmentId);
+
+    if (updateErr) return { success: false, message: updateErr.message };
+
+    revalidatePath("/paciente");
+    revalidatePath("/agendamentos");
+    return { success: true, data: updatedList, message: "Arquivos anexados com sucesso!" };
+  } catch (err) {
+    if (err instanceof AuthGuardError) {
+      return { success: false, message: err.message };
+    }
+    return { success: false, message: "Erro ao anexar arquivos ao agendamento." };
   }
-
-  const currentList: string[] = current?.anexos_clinicos || [];
-  if (currentList.length + filteredAttachmentUrls.length > 3) {
-    return { success: false, message: 'O limite máximo é de 3 arquivos por agendamento.' };
-  }
-
-  const updatedList = [...currentList, ...filteredAttachmentUrls];
-
-  const { error: updateErr } = await supabase
-    .from('appointments')
-    .update({
-      anexos_clinicos: updatedList,
-      updated_at: new Date().toISOString(),
-    })
-    .eq('id', appointmentId);
-
-  if (updateErr) return { success: false, message: updateErr.message };
-
-  revalidatePath('/paciente');
-  revalidatePath('/agendamentos');
-  return { success: true, data: updatedList, message: 'Arquivos anexados com sucesso!' };
 }
 
 /**
@@ -1452,15 +1584,14 @@ export async function getInfinitePayCheckoutLinkAction(
   appointmentId: string
 ): Promise<ActionResponse<{ checkoutUrl: string; valor: number }>> {
   try {
-    const supabase = await createClient();
-    if (!supabase) {
-      return { success: false, message: "Banco de dados Supabase não configurado." };
-    }
+    const authCtx = await requireAuth();
+    const supabase = authCtx.supabase;
 
     const { data: appointment, error: appError } = await supabase
       .from("appointments")
       .select(`
         id,
+        client_id,
         procedimento,
         procedimento_id,
         valor_cobrado,
@@ -1476,6 +1607,8 @@ export async function getInfinitePayCheckoutLinkAction(
     if (appError || !appointment) {
       return { success: false, message: "Agendamento não encontrado no banco de dados." };
     }
+
+    await assertPatientAccess(appointment.client_id, supabase);
 
     // Busca dinâmica do valor do procedimento vinculado
     let procedurePrice: number | null = null;

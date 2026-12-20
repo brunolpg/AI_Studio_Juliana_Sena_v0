@@ -1,19 +1,11 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
-import { createClient } from "@/lib/supabase/server";
-import { getSupabaseAdminClient } from "@/lib/supabase/admin";
+import { AuthGuardError, requireStaff } from "@/lib/auth/guards";
+import { isSafeStorageUrlOrPath } from "@/lib/validations/storage-url";
 import type { ClinicalEvolution } from "@/types/clinical-record";
 import type { ActionResponse } from "@/types/client";
 import { assinarPayloadSOAP } from "@/lib/crypto-payload";
-import { getSession } from "@/lib/auth/session";
-
-async function getSupabaseClients() {
-  const serverClient = await createClient();
-  const adminClient = getSupabaseAdminClient();
-  const adminDb = adminClient || serverClient;
-  return { serverClient, adminClient, adminDb };
-}
 
 /**
  * Atualiza uma evolução clínica existente no Supabase com assinatura digital e sincronização de fotos/prescrições
@@ -33,25 +25,24 @@ export async function updateClinicalEvolutionAction(
       return { success: false, message: "ID de formato inválido." };
     }
 
-    const { serverClient, adminDb } = await getSupabaseClients();
-    if (!serverClient || !adminDb) {
-      return { success: false, message: "Banco de dados indisponível no momento." };
-    }
+    const authCtx = await requireStaff();
+    const adminDb = authCtx.supabase;
+    const isAdminRole = authCtx.isAdmin;
 
-    const { data: { user }, error: authErr } = await serverClient.auth.getUser();
-    if (authErr || !user) {
-      return { success: false, message: "Acesso não autorizado. Por favor, realize login novamente." };
-    }
-
-    const sessionUser = await getSession();
-    const isAdminRole = sessionUser?.role === "administrador";
-
-    let preservedFotosPaciente = input.fotos_paciente || [];
+    let preservedFotosPaciente = Array.isArray(input.fotos_paciente)
+      ? input.fotos_paciente.filter(
+          (item): item is string =>
+            typeof item === "string" &&
+            !item.includes("supabase-storage-fallback.local") &&
+            isSafeStorageUrlOrPath(item)
+        )
+      : [];
     if (isAdminRole) {
       const { data: existingEvo } = await adminDb
         .from("evolucoes_clinicas")
         .select("fotos_paciente")
         .eq("id", id)
+        .eq("paciente_id", clientId)
         .maybeSingle();
       preservedFotosPaciente = existingEvo?.fotos_paciente || [];
     }
@@ -103,7 +94,11 @@ export async function updateClinicalEvolutionAction(
       ? input.exames_anexos
           .filter((item): item is string => typeof item === "string" && item.trim().length > 0)
           .map((item) => item.trim())
-          .filter((item) => !item.includes("supabase-storage-fallback.local"))
+          .filter(
+            (item) =>
+              !item.includes("supabase-storage-fallback.local") &&
+              isSafeStorageUrlOrPath(item)
+          )
       : [];
 
     // Assina payload canônico SOAP
@@ -169,6 +164,7 @@ export async function updateClinicalEvolutionAction(
       .from("evolucoes_clinicas")
       .update(updatePayload)
       .eq("id", id)
+      .eq("paciente_id", clientId)
       .select()
       .single();
 
@@ -201,6 +197,7 @@ export async function updateClinicalEvolutionAction(
         .from("evolucoes_clinicas")
         .update(fallbackPayload)
         .eq("id", id)
+        .eq("paciente_id", clientId)
         .select()
         .single();
 
@@ -270,6 +267,9 @@ export async function updateClinicalEvolutionAction(
       data: resultEvolution,
     };
   } catch (err: any) {
+    if (err instanceof AuthGuardError) {
+      return { success: false, message: err.message };
+    }
     console.error("Exceção em updateClinicalEvolutionAction:", err);
     return {
       success: false,
@@ -286,28 +286,22 @@ export async function deleteClinicalEvolutionAction(
   clientId: string
 ): Promise<{ success: boolean; error?: string }> {
   try {
-    if (!id) {
-      return { success: false, error: "Identificador da evolução ausente." };
+    if (!id || !clientId) {
+      return { success: false, error: "Identificador da evolução ou paciente ausente." };
     }
 
-    const { serverClient, adminDb } = await getSupabaseClients();
-    if (!serverClient || !adminDb) {
-      return { success: false, error: "Banco de dados indisponível." };
-    }
-
-    const { data: { user }, error: authErr } = await serverClient.auth.getUser();
-    if (authErr || !user) {
-      return { success: false, error: "Usuário não autenticado." };
-    }
+    const authCtx = await requireStaff();
+    const adminDb = authCtx.supabase;
 
     // 1. Limpa vínculos dependentes na tabela associativa
     await adminDb.from("evolucao_prescricoes").delete().eq("evolucao_id", id);
 
-    // 2. Remove registro da evolução
+    // 2. Remove registro da evolução (vinculado ao paciente informado)
     const { error: delErr } = await adminDb
       .from("evolucoes_clinicas")
       .delete()
-      .eq("id", id);
+      .eq("id", id)
+      .eq("paciente_id", clientId);
 
     if (delErr) {
       console.error("Erro ao deletar evolução clínica:", delErr.message);
@@ -320,6 +314,9 @@ export async function deleteClinicalEvolutionAction(
 
     return { success: true };
   } catch (err: any) {
+    if (err instanceof AuthGuardError) {
+      return { success: false, error: err.message };
+    }
     console.error("Exceção em deleteClinicalEvolutionAction:", err);
     return { success: false, error: err?.message || "Falha ao excluir evolução clínica." };
   }

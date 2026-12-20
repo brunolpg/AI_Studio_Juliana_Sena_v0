@@ -1,8 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-
-export const dynamic = "force-dynamic";
-export const runtime = "nodejs";
-
+import { AuthGuardError, requireStaff } from "@/lib/auth/guards";
 import {
   getGoogleCalendarCredentials,
   listGoogleCalendarEventsForDate,
@@ -10,26 +7,49 @@ import {
 } from "@/lib/google-calendar/calendar-service";
 import { deleteAppointmentFromGoogle } from "@/lib/google-calendar/calendar-sync-service";
 
+export const dynamic = "force-dynamic";
+export const runtime = "nodejs";
+
+async function enforceStaffApi() {
+  try {
+    await requireStaff();
+    return null;
+  } catch (err) {
+    if (err instanceof AuthGuardError) {
+      return NextResponse.json(
+        { success: false, message: err.message },
+        { status: err.status }
+      );
+    }
+    return NextResponse.json(
+      { success: false, message: "Não autorizado." },
+      { status: 401 }
+    );
+  }
+}
+
 export async function GET(req: NextRequest) {
+  const denied = await enforceStaffApi();
+  if (denied) return denied;
+
   const { searchParams } = new URL(req.url);
   const date = searchParams.get("date");
   const creds = getGoogleCalendarCredentials();
+  const hasServiceAccount = Boolean(creds.serviceAccountEmail && creds.privateKey);
 
   if (date) {
     const result = await listGoogleCalendarEventsForDate(date);
     return NextResponse.json({
       configured: creds.isConfigured,
-      hasServiceAccount: creds.hasServiceAccount,
+      hasServiceAccount,
       calendarId: creds.calendarId,
       events: result.events,
-      error: result.error,
     });
   }
 
   return NextResponse.json({
     configured: creds.isConfigured,
-    hasServiceAccount: creds.hasServiceAccount,
-    serviceAccountEmail: creds.maskedEmail,
+    hasServiceAccount,
     calendarId: creds.calendarId,
     hasClientId: Boolean(creds.clientId),
     hasApiKey: Boolean(creds.apiKey),
@@ -37,6 +57,9 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  const denied = await enforceStaffApi();
+  if (denied) return denied;
+
   try {
     const body = await req.json();
     const result = await createGoogleCalendarEvent(body);
@@ -54,6 +77,9 @@ export async function POST(req: NextRequest) {
 }
 
 export async function DELETE(req: NextRequest) {
+  const denied = await enforceStaffApi();
+  if (denied) return denied;
+
   try {
     const { searchParams } = new URL(req.url);
     const eventId = searchParams.get("eventId");

@@ -3,6 +3,10 @@ import {
   isAllowedAppointmentDay,
   getAllowedStartTimesForDate,
 } from "@/types/appointment";
+import {
+  safeOptionalStorageUrlOrPathSchema,
+  safeStorageArraySchema,
+} from "@/lib/validations/storage-url";
 
 /**
  * Schema Zod com validações rígidas para agendamentos:
@@ -46,6 +50,9 @@ const appointmentBaseSchema = z
     observacoes: z.string().trim().max(500, { message: "Observações não podem exceder 500 caracteres." }).optional(),
 
     horario_fim: z.string().optional(),
+
+    comprovante_url: safeOptionalStorageUrlOrPathSchema,
+    anexos_clinicos: safeStorageArraySchema.optional(),
 
     sync_google: z.boolean().default(false),
   });
@@ -99,6 +106,8 @@ const appointmentUpdateBaseSchema = z
     observacoes: z.string().trim().max(500).optional().nullable(),
 
     status: z.enum(["Confirmado", "Pendente", "Concluído", "Cancelado"]).optional(),
+    comprovante_url: safeOptionalStorageUrlOrPathSchema,
+    anexos_clinicos: safeStorageArraySchema.optional(),
   });
 
 export function createAppointmentUpdateSchema(isAdminOrProfessional = false) {

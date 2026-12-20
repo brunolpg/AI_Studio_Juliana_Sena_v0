@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
-import { denyUnlessStaff } from "@/lib/prescricoes/access";
+import { AuthGuardError, requireStaff } from "@/lib/auth/guards";
+import { extractSensitiveStoragePath } from "@/lib/supabase/storage-signed";
+import { SIGNED_BUCKET } from "@/lib/prescricoes/attach-signed";
 import { sendEmailViaGmail } from "@/lib/google-gmail/gmail-service";
 
 export const runtime = "nodejs";
@@ -14,55 +16,17 @@ function escapeHtml(value: string): string {
     .replace(/'/g, "&#39;");
 }
 
-function resolveAllowedPdfUrl(
-  rawUrl: string,
-  requestUrl: string
-): { allowed: boolean; resolvedUrl: string; isSameOrigin: boolean } {
-  const trimmed = rawUrl.trim();
-  const reqOriginUrl = new URL(requestUrl);
-
-  if (trimmed.startsWith("/") && !trimmed.startsWith("//")) {
-    return {
-      allowed: true,
-      resolvedUrl: new URL(trimmed, reqOriginUrl.origin).toString(),
-      isSameOrigin: true,
-    };
-  }
-
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.protocol !== "https:" && parsed.origin !== reqOriginUrl.origin) {
-      return { allowed: false, resolvedUrl: "", isSameOrigin: false };
-    }
-
-    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-    const allowedHosts = new Set<string>([reqOriginUrl.hostname]);
-    if (supabaseUrl) {
-      try {
-        allowedHosts.add(new URL(supabaseUrl).hostname);
-      } catch {
-        // ignora URL inválida
-      }
-    }
-
-    if (!allowedHosts.has(parsed.hostname)) {
-      return { allowed: false, resolvedUrl: "", isSameOrigin: false };
-    }
-
-    return {
-      allowed: true,
-      resolvedUrl: parsed.toString(),
-      isSameOrigin: parsed.origin === reqOriginUrl.origin,
-    };
-  } catch {
-    return { allowed: false, resolvedUrl: "", isSameOrigin: false };
-  }
-}
-
 export async function POST(request: Request) {
   try {
-    const denied = await denyUnlessStaff();
-    if (denied) return denied;
+    let ctx: Awaited<ReturnType<typeof requireStaff>>;
+    try {
+      ctx = await requireStaff();
+    } catch (err) {
+      if (err instanceof AuthGuardError) {
+        return NextResponse.json({ success: false, error: err.message }, { status: err.status });
+      }
+      return NextResponse.json({ success: false, error: "Não autorizado." }, { status: 401 });
+    }
 
     const body = await request.json();
     const {
@@ -74,28 +38,27 @@ export async function POST(request: Request) {
 
     if (!patientEmail || !pdfUrl) {
       return NextResponse.json(
-        { success: false, error: "E-mail do paciente e URL do PDF são obrigatórios." },
+        { success: false, error: "E-mail do paciente e caminho do PDF são obrigatórios." },
         { status: 400 }
       );
     }
 
-    const urlCheck = resolveAllowedPdfUrl(String(pdfUrl), request.url);
-    if (!urlCheck.allowed) {
+    const storagePath = extractSensitiveStoragePath(String(pdfUrl), SIGNED_BUCKET);
+    if (!storagePath) {
       return NextResponse.json(
-        { success: false, error: "URL do documento PDF inválida ou não autorizada." },
+        { success: false, error: "Caminho do documento PDF inválido ou fora do bucket autorizado." },
         { status: 400 }
       );
     }
 
-    // Baixa os bytes do PDF assinado para anexar ao e-mail
-    const cookieHeader = request.headers.get("cookie");
-    const pdfResponse = await fetch(urlCheck.resolvedUrl, {
-      headers: urlCheck.isSameOrigin && cookieHeader ? { cookie: cookieHeader } : undefined,
-    });
-    if (!pdfResponse.ok) {
-      throw new Error("Não foi possível obter o arquivo PDF assinado.");
+    const { data: blob, error: dlErr } = await ctx.supabase.storage
+      .from(SIGNED_BUCKET)
+      .download(storagePath);
+
+    if (dlErr || !blob) {
+      throw new Error("Não foi possível obter o arquivo PDF assinado no armazenamento privado.");
     }
-    const pdfArrayBuffer = await pdfResponse.arrayBuffer();
+    const pdfArrayBuffer = await blob.arrayBuffer();
     const pdfBase64 = Buffer.from(pdfArrayBuffer).toString("base64");
 
     const safePatientName = String(patientName || "Paciente");
