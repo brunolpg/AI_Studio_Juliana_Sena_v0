@@ -285,7 +285,7 @@ export function HomeCareModal({
           );
         } else {
           // Reset default para novo
-          setTituloProtocolo("Protocolo de Cuidados Domiciliares (Home Care)");
+          setTituloProtocolo("Protocolo de Cuidados & Orientações");
           setAppointmentId(initialAppointmentId || "");
           if (initialAppointmentId && aptsRes) {
             const matchApt = aptsRes.find((a: any) => a.id === initialAppointmentId);
@@ -551,7 +551,7 @@ export function HomeCareModal({
     }
 
     if (!dataHomeCare) {
-      setErrorMsg("A data do Home Care é obrigatória.");
+      setErrorMsg("A data de Cuidados & Orientações é obrigatória.");
       return;
     }
 
@@ -648,14 +648,14 @@ export function HomeCareModal({
       if (res.error) {
         setErrorMsg(res.error);
       } else {
-        setSuccessMsg("Ficha de Home Care salva com sucesso e autenticada com hash SHA-256!");
+        setSuccessMsg("Ficha de Cuidados & Orientações salva com sucesso e autenticada com hash SHA-256!");
         setTimeout(() => {
           onClose();
           if (onSuccess) onSuccess(res.fichaId);
         }, 1200);
       }
     } catch (err: any) {
-      setErrorMsg(err?.message || "Erro inesperado ao salvar a Ficha de Home Care.");
+      setErrorMsg(err?.message || "Erro inesperado ao salvar a Ficha de Cuidados & Orientações.");
     } finally {
       setLoading(false);
     }
@@ -717,7 +717,7 @@ export function HomeCareModal({
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="text-base sm:text-lg font-bold text-slate-900 dark:text-white tracking-tight">
-                  {initialData ? "Editar Ficha de Home Care" : "Nova Ficha de Home Care"}
+                  {initialData ? "Editar Ficha de Cuidados & Orientações" : "Nova Ficha de Cuidados & Orientações"}
                 </h3>
                 <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 dark:bg-emerald-950/60 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800/60 flex items-center gap-1">
                   <ShieldCheck className="w-3 h-3 text-emerald-600 dark:text-emerald-400" />
@@ -769,7 +769,7 @@ export function HomeCareModal({
                   htmlFor="home-care-modelo-combobox"
                   className="text-xs font-bold text-on-surface uppercase tracking-wider block"
                 >
-                  MODELO DE HOME CARE
+                  MODELO DE CUIDADOS & ORIENTAÇÕES
                 </label>
                 <div className="flex items-stretch gap-2">
                   <div ref={modeloComboboxRef} className="relative flex-1 min-w-0">
@@ -786,7 +786,7 @@ export function HomeCareModal({
                           setSelectedModeloId("");
                         }
                       }}
-                      placeholder="Buscar ou selecionar modelo de home care..."
+                      placeholder="Buscar ou selecionar modelo de cuidados & orientações..."
                       autoComplete="off"
                       className="w-full min-h-[44px] pl-10 pr-10 py-2 text-xs sm:text-sm rounded-md-md border border-outline-variant bg-surface-container-lowest text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
                     />
@@ -794,7 +794,7 @@ export function HomeCareModal({
                       type="button"
                       onClick={() => setIsModeloComboboxOpen((prev) => !prev)}
                       className="absolute right-0 top-0 bottom-0 min-w-[44px] flex items-center justify-center text-on-surface-variant hover:text-on-surface cursor-pointer"
-                      aria-label="Abrir lista de modelos de home care"
+                      aria-label="Abrir lista de modelos de cuidados & orientações"
                     >
                       <ChevronDown
                         className={`w-4 h-4 transition-transform ${
@@ -810,7 +810,7 @@ export function HomeCareModal({
                             <p className="text-xs text-on-surface-variant">
                               {modeloSearchQuery.trim()
                                 ? `Nenhum modelo encontrado para "${modeloSearchQuery}".`
-                                : "Nenhum modelo de home care cadastrado."}
+                                : "Nenhum modelo de cuidados & orientações cadastrado."}
                             </p>
                             <button
                               type="button"
@@ -865,8 +865,8 @@ export function HomeCareModal({
                     onClick={() => setIsModeloModalOpen(true)}
                     disabled={loading}
                     className="min-h-[44px] min-w-[44px] px-3 flex items-center justify-center rounded-md-md bg-primary-container text-on-primary-container hover:opacity-90 border border-primary/30 transition-all cursor-pointer shrink-0 disabled:opacity-50"
-                    title="Criar novo modelo de home care"
-                    aria-label="Criar novo modelo de home care"
+                    title="Criar novo modelo de cuidados & orientações"
+                    aria-label="Criar novo modelo de cuidados & orientações"
                   >
                     <Plus className="w-5 h-5" />
                   </button>
@@ -1217,7 +1217,7 @@ export function HomeCareModal({
                           Cronograma não incluído neste protocolo
                         </span>
                         <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                          Nenhuma etapa sequencial configurada. O relatório de Home Care será gerado exclusivamente com os cuidados e recomendações.
+                          Nenhuma etapa sequencial configurada. O relatório de Cuidados & Orientações será gerado exclusivamente com os cuidados e recomendações.
                         </span>
                       </div>
                     </div>
@@ -1703,7 +1703,7 @@ export function HomeCareModal({
               className="flex items-center gap-2 px-6 py-2.5 rounded-full bg-teal-600 hover:bg-teal-700 text-white text-xs font-bold transition-all shadow-sm cursor-pointer disabled:opacity-50 md-state-layer"
             >
               {loading && <Loader2 className="w-4 h-4 animate-spin" />}
-              <span>{loading ? "Salvando Protocolo..." : "Salvar Ficha de Home Care"}</span>
+              <span>{loading ? "Salvando Protocolo..." : "Salvar Ficha de Cuidados & Orientações"}</span>
             </button>
           </div>
         </form>

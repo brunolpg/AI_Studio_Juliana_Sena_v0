@@ -73,7 +73,7 @@ function normalizeDiaFim(value: unknown): number | null {
 }
 
 const DEFAULT_TITULO_PROTOCOLO =
-  "Protocolo de Cuidados Domiciliares (Home Care)";
+  "Protocolo de Cuidados & Orientações";
 const DEFAULT_ATENCAO_CRITICA_TITULO = "ATENÇÃO CRÍTICA — CUIDADOS";
 const DEFAULT_ATENCAO_CRITICA_TEXTO =
   "O resultado do procedimento estético depende diretamente da adesão ao cronograma domiciliar. Não remova crostas/casquinhas, evite exposição solar direta sem proteção e utilize exclusivamente os produtos recomendados pela profissional.";
@@ -499,7 +499,7 @@ export function HomeCareModeloModal({
       toast({
         type: "success",
         title: "Modelo excluído",
-        description: "O modelo de Home Care foi removido da lista.",
+        description: "O modelo de Cuidados & Orientações foi removido da lista.",
       });
       onDeleted?.(deletingId);
       loadModeloIntoForm(null);
@@ -508,7 +508,7 @@ export function HomeCareModeloModal({
       const msg =
         err instanceof Error
           ? err.message
-          : "Erro inesperado ao excluir modelo de Home Care.";
+          : "Erro inesperado ao excluir modelo de Cuidados & Orientações.";
       setFormError(msg);
       toast({
         type: "error",
@@ -653,7 +653,7 @@ export function HomeCareModeloModal({
 
       if (!res.success || !res.data) {
         const msg =
-          res.error || "Não foi possível salvar o modelo de Home Care.";
+          res.error || "Não foi possível salvar o modelo de Cuidados & Orientações.";
         setFormError(msg);
         toast({
           type: "error",
@@ -735,7 +735,7 @@ export function HomeCareModeloModal({
       const msg =
         err instanceof Error
           ? err.message
-          : "Erro inesperado ao salvar modelo de Home Care.";
+          : "Erro inesperado ao salvar modelo de Cuidados & Orientações.";
       setFormError(msg);
       toast({
         type: "error",
@@ -766,7 +766,7 @@ export function HomeCareModeloModal({
                 id="home-care-modelo-modal-title"
                 className="text-sm sm:text-base font-bold text-on-surface truncate"
               >
-                Modelos de Home Care
+                Modelos de Cuidados & Orientações
               </h3>
               <p className="text-xs text-on-surface-variant truncate">
                 Crie ou edite modelos reutilizáveis de cuidados pré e pós-procedimento
@@ -779,7 +779,7 @@ export function HomeCareModeloModal({
             onClick={onClose}
             disabled={isBusy}
             className="min-h-[44px] min-w-[44px] flex items-center justify-center rounded-md-full text-on-surface-variant hover:text-on-surface hover:bg-surface-container-high transition-colors cursor-pointer shrink-0 disabled:opacity-50"
-            aria-label="Fechar modal de modelos de Home Care"
+            aria-label="Fechar modal de modelos de Cuidados & Orientações"
           >
             <X className="w-5 h-5" />
           </button>
@@ -865,7 +865,7 @@ export function HomeCareModeloModal({
                   type="text"
                   value={tituloProtocolo}
                   onChange={(e) => setTituloProtocolo(e.target.value)}
-                  placeholder="Ex: Protocolo de Cuidados Domiciliares (Home Care)"
+                  placeholder="Ex: Protocolo de Cuidados & Orientações"
                   required
                   className="w-full min-h-[44px] px-3.5 py-2 text-xs sm:text-sm rounded-md-md border border-outline-variant bg-surface-container-lowest text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 focus:ring-primary/30 focus:border-primary"
                 />
