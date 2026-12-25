@@ -19,17 +19,50 @@ export type ClientFormRawValues = Omit<ClientInput, "idade"> & {
   idade: number | string;
 };
 
+type NullableClientFields =
+  | "data_nascimento"
+  | "idade"
+  | "sexo"
+  | "telefone"
+  | "cpf"
+  | "logradouro"
+  | "numero"
+  | "estado"
+  | "cidade";
+
 /**
  * Tipagem completa da entidade Cliente/Paciente persistida no banco de dados (Supabase PostgreSQL)
- * Contém colunas geradas pelo banco e metadados de controle de concorrência e soft delete.
+ * Contém colunas geradas pelo banco, campos opcionais para pré-cadastros e metadados de controle.
  */
-export interface Client extends ClientInput {
+export interface Client extends Omit<ClientInput, NullableClientFields> {
   id: string; // UUID v4 gerado pelo PostgreSQL
-  foto_perfil?: string | null; // Foto de perfil em Base64
+  user_id?: string | null; // Vínculo com auth.users / public.profiles
+  cadastro_completo?: boolean; // Sincronizado por trigger no banco
+  data_nascimento: string | null;
+  idade: number | null;
+  sexo: Gender | null;
+  telefone: string | null;
+  cpf: string | null;
+  logradouro: string | null;
+  numero: string | null;
+  estado: string | null;
+  cidade: string | null;
+  foto_perfil?: string | null; // Foto de perfil em Base64 ou URL
   avatar_url?: string | null; // URL da foto de perfil vinculada
   created_at: string; // Timestamp ISO 8601 de criação
   updated_at: string; // Timestamp ISO 8601 atualizado via trigger
   deleted_at: string | null; // Timestamp de soft delete (NULL se ativo no sistema)
+}
+
+/**
+ * Conta registrada em public.profiles (role = 'paciente') ainda sem linha em public.pacientes
+ */
+export interface PendingAccountProfile {
+  id: string;
+  nome: string;
+  email: string;
+  avatar_url?: string | null;
+  created_at: string;
 }
 
 /**

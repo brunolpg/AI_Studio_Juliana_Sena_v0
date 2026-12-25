@@ -128,9 +128,16 @@ function generatePixPayload({
 interface AppointmentTableViewProps {
   clientId?: string;
   patientData?: any;
+  isProfileComplete?: boolean;
+  onRequireProfileCompletion?: () => void;
 }
 
-export function AppointmentTableView({ clientId, patientData }: AppointmentTableViewProps = {}) {
+export function AppointmentTableView({
+  clientId,
+  patientData,
+  isProfileComplete = true,
+  onRequireProfileCompletion,
+}: AppointmentTableViewProps = {}) {
   const { toast } = useToast();
   const { user, isLoading: isAuthLoading } = useAuth();
   const isPatient = user?.role === "paciente";
@@ -138,6 +145,14 @@ export function AppointmentTableView({ clientId, patientData }: AppointmentTable
   const roleScope = user?.id ? `${user.id}:${user.role}` : "anon";
   const effectiveClientId = clientId || (isPatient ? patientData?.id : undefined);
   const [isPending, startTransition] = useTransition();
+
+  const handleOpenNewAppointment = () => {
+    if (isPatient && isProfileComplete === false && onRequireProfileCompletion) {
+      onRequireProfileCompletion();
+      return;
+    }
+    setIsCreateModalOpen(true);
+  };
 
   // Estados de busca e filtros
   const [searchTerm, setSearchTerm] = useState("");
@@ -793,10 +808,23 @@ export function AppointmentTableView({ clientId, patientData }: AppointmentTable
             {/* Botão Principal de Ação MD4 */}
             <button
               id="open-new-appointment-btn"
-              onClick={() => setIsCreateModalOpen(true)}
-              className="flex-1 sm:flex-initial flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-semibold text-white bg-[#0d6e64] hover:bg-[#0b5c54] dark:bg-teal-600 dark:hover:bg-teal-500 rounded-full shadow-xs hover:shadow transition-all cursor-pointer whitespace-nowrap active:scale-[0.98] md-state-layer"
+              onClick={handleOpenNewAppointment}
+              className={`min-h-[44px] flex-1 sm:flex-initial flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-semibold rounded-full shadow-xs hover:shadow transition-all cursor-pointer whitespace-nowrap active:scale-[0.98] md-state-layer ${
+                isPatient && isProfileComplete === false
+                  ? "bg-warning-container text-on-warning-container border border-warning/40 hover:opacity-90"
+                  : "bg-primary text-on-primary hover:opacity-90"
+              }`}
+              title={
+                isPatient && isProfileComplete === false
+                  ? "Complete seu cadastro para liberar novos agendamentos"
+                  : "Novo Agendamento"
+              }
             >
-              <Plus className="w-4 h-4" />
+              {isPatient && isProfileComplete === false ? (
+                <Lock className="w-4 h-4 shrink-0" />
+              ) : (
+                <Plus className="w-4 h-4 shrink-0" />
+              )}
               <span>Novo Agendamento</span>
             </button>
           </div>
@@ -881,11 +909,23 @@ export function AppointmentTableView({ clientId, patientData }: AppointmentTable
                       <button
                         id="empty-state-schedule-now-btn"
                         aria-label="+ Agendar Consulta Agora"
-                        onClick={() => setIsCreateModalOpen(true)}
-                        className="mt-4 inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-medium text-white dark:text-slate-950 bg-teal-700 dark:bg-teal-500 hover:bg-teal-800 dark:hover:bg-teal-400 rounded-full shadow-xs hover:shadow-md transition-all cursor-pointer whitespace-nowrap md-state-layer"
+                        onClick={handleOpenNewAppointment}
+                        className={`mt-4 min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 text-xs font-semibold rounded-full shadow-xs hover:shadow-md transition-all cursor-pointer whitespace-nowrap md-state-layer ${
+                          isPatient && isProfileComplete === false
+                            ? "bg-warning-container text-on-warning-container border border-warning/40 hover:opacity-90"
+                            : "bg-primary text-on-primary hover:opacity-90"
+                        }`}
                       >
-                        <Plus className="w-4 h-4 shrink-0" />
-                        <span>Agendar Consulta Agora</span>
+                        {isPatient && isProfileComplete === false ? (
+                          <Lock className="w-4 h-4 shrink-0" />
+                        ) : (
+                          <Plus className="w-4 h-4 shrink-0" />
+                        )}
+                        <span>
+                          {isPatient && isProfileComplete === false
+                            ? "Complete seu Cadastro para Agendar"
+                            : "Agendar Consulta Agora"}
+                        </span>
                       </button>
                     </div>
                   </td>

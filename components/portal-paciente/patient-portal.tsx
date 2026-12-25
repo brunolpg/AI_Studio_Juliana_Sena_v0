@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useRef, useTransition } from "react";
 import { motion } from "motion/react";
 import {
   Calendar,
@@ -24,13 +24,35 @@ import {
   X,
   FileText,
   Trash2,
+  Loader2,
+  Search,
+  Lock,
+  UserCheck,
+  MapPin,
 } from "lucide-react";
 import { getSupabaseClient } from "@/lib/supabase/client";
+import {
+  completeOwnPatientProfileAction,
+  getOwnPatientProfileAction,
+} from "@/actions/client-actions";
+import {
+  BRAZILIAN_STATES,
+  CITIES_BY_STATE,
+  calculateAge,
+  fetchAddressByCEP,
+  formatCEP,
+  formatCPF,
+  formatPhone,
+  isValidCPF,
+} from "@/lib/brazil-data";
+import { clientSchema } from "@/lib/validations/client-schema";
+import { useToast } from "@/components/ui/toast";
 import { PatientClinicalTabs } from "@/components/clinical/patient-clinical-tabs";
 import { AppointmentTableView } from "@/components/appointments/appointment-table-view";
 import { UserMenu } from "@/components/shared/user-menu";
 import { MedicalHistoryModal } from "@/components/clinical/medical-history-modal";
 import { validateFileSize } from "@/lib/validations/file-upload";
+import type { Client } from "@/types/client";
 import type { MedicalHistory } from "@/types/clinical-record";
 
 interface PatientPortalProps {
@@ -38,16 +60,767 @@ interface PatientPortalProps {
   onLogout?: () => void;
 }
 
+interface PatientProfileFallback {
+  id: string;
+  nome: string;
+  email: string;
+  avatar_url: string | null;
+}
+
 const formatBirthDate = (dateString?: string | null) => {
-  if (!dateString) return 'Não informado';
-  const clean = dateString.split('T')[0];
-  const parts = clean.split('-');
+  if (!dateString) return "Não informado";
+  const clean = dateString.split("T")[0];
+  const parts = clean.split("-");
   return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : dateString;
 };
 
+interface PatientOnboardingCardProps {
+  patient: Client | null;
+  profile: PatientProfileFallback | null;
+  fallbackEmail: string;
+  fallbackName: string;
+  onCompleted: (updatedPatient: Client) => void;
+  firstInputRef?: React.RefObject<HTMLInputElement | null>;
+}
+
+function PatientOnboardingCard({
+  patient,
+  profile,
+  fallbackEmail,
+  fallbackName,
+  onCompleted,
+  firstInputRef,
+}: PatientOnboardingCardProps) {
+  const { toast } = useToast();
+  const [isSaving, startSaving] = useTransition();
+
+  const initialEmail = (
+    profile?.email ||
+    patient?.email ||
+    fallbackEmail ||
+    ""
+  )
+    .toLowerCase()
+    .trim();
+
+  const [nome, setNome] = useState(
+    patient?.nome || profile?.nome || fallbackName || ""
+  );
+  const [dataNascimento, setDataNascimento] = useState(
+    patient?.data_nascimento ? patient.data_nascimento.split("T")[0] : ""
+  );
+  const [sexo, setSexo] = useState<"Masculino" | "Feminino" | "Outros">(
+    patient?.sexo ?? "Feminino"
+  );
+  const [cpf, setCpf] = useState(patient?.cpf ? formatCPF(patient.cpf) : "");
+  const [telefone, setTelefone] = useState(
+    patient?.telefone ? formatPhone(patient.telefone) : ""
+  );
+  const [cep, setCep] = useState(patient?.cep ? formatCEP(patient.cep) : "");
+  const [logradouro, setLogradouro] = useState(patient?.logradouro ?? "");
+  const [numero, setNumero] = useState(patient?.numero ?? "");
+  const [complemento, setComplemento] = useState(patient?.complemento ?? "");
+  const [estado, setEstado] = useState(patient?.estado ?? "");
+  const [cidade, setCidade] = useState(patient?.cidade ?? "");
+  const [isSearchingCep, setIsSearchingCep] = useState(false);
+  const [cepFeedback, setCepFeedback] = useState<{
+    type: "success" | "error" | "info";
+    message: string;
+  } | null>(null);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
+  const [formError, setFormError] = useState<string | null>(null);
+
+  const idade = dataNascimento ? calculateAge(dataNascimento) : null;
+  const availableCities = estado ? CITIES_BY_STATE[estado] || ["Outra"] : [];
+  const isPredefinedCity =
+    Boolean(cidade) && availableCities.includes(cidade) && cidade !== "Outra";
+  const cpfValidState = cpf.length === 14 ? isValidCPF(cpf) : null;
+
+  const clearFieldError = (field: string) => {
+    setFieldErrors((prev) => {
+      if (!prev[field]) return prev;
+      const next = { ...prev };
+      delete next[field];
+      return next;
+    });
+  };
+
+  const handleEstadoChange = (newUf: string) => {
+    setEstado(newUf);
+    clearFieldError("estado");
+    clearFieldError("cidade");
+    if (!newUf) {
+      setCidade("");
+      return;
+    }
+    const cities = CITIES_BY_STATE[newUf] || ["Outra"];
+    setCidade(newUf === "BA" ? "Salvador" : cities[0] || "Outra");
+  };
+
+  const searchCepAddress = async (rawCep: string) => {
+    const digits = rawCep.replace(/\D/g, "");
+    if (digits.length !== 8) return;
+
+    setIsSearchingCep(true);
+    setCepFeedback({ type: "info", message: "Consultando endereço pelo CEP..." });
+    try {
+      const address = await fetchAddressByCEP(digits);
+      if (address && address.logradouro) {
+        setLogradouro(address.logradouro);
+        clearFieldError("logradouro");
+        if (address.uf && BRAZILIAN_STATES.some((s) => s.uf === address.uf)) {
+          setEstado(address.uf);
+          clearFieldError("estado");
+          if (address.localidade) {
+            setCidade(address.localidade);
+            clearFieldError("cidade");
+          }
+        }
+        if (address.complemento && !complemento) {
+          setComplemento(address.complemento);
+        }
+        setCepFeedback({
+          type: "success",
+          message: `Endereço encontrado: ${address.logradouro}${address.bairro ? ` (${address.bairro})` : ""}`,
+        });
+      } else {
+        setCepFeedback({
+          type: "error",
+          message: "CEP não localizado. Preencha o endereço manualmente.",
+        });
+      }
+    } catch {
+      setCepFeedback({
+        type: "error",
+        message: "Não foi possível consultar o CEP agora. Preencha manualmente.",
+      });
+    } finally {
+      setIsSearchingCep(false);
+    }
+  };
+
+  const handleCepChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const formatted = formatCEP(e.target.value);
+    setCep(formatted);
+    clearFieldError("cep");
+    const digits = formatted.replace(/\D/g, "");
+    if (digits.length === 8) {
+      void searchCepAddress(digits);
+    } else {
+      setCepFeedback(null);
+    }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+
+    const calculated = calculateAge(dataNascimento);
+    const payload = {
+      nome: nome.trim(),
+      data_nascimento: dataNascimento,
+      idade: calculated ?? 0,
+      email: initialEmail,
+      sexo,
+      telefone: telefone.trim(),
+      cpf: cpf.trim(),
+      cep: cep.trim() || null,
+      logradouro: logradouro.trim(),
+      numero: numero.trim(),
+      complemento: complemento.trim() || null,
+      estado,
+      cidade: cidade === "Outra" ? "" : cidade.trim(),
+      profissao: patient?.profissao ?? null,
+      status: "Ativo" as const,
+      observacoes: patient?.observacoes ?? null,
+    };
+
+    const validation = clientSchema.safeParse(payload);
+    if (!validation.success) {
+      const nextErrors: Record<string, string> = {};
+      for (const issue of validation.error.issues) {
+        const key = issue.path[0] ? String(issue.path[0]) : "geral";
+        if (!nextErrors[key]) {
+          nextErrors[key] = issue.message;
+        }
+      }
+      setFieldErrors(nextErrors);
+      setFormError("Revise os campos destacados antes de concluir seu cadastro.");
+      toast({
+        type: "error",
+        title: "Campos obrigatórios pendentes",
+        description: "Verifique os campos destacados no formulário de cadastro.",
+      });
+      return;
+    }
+
+    setFieldErrors({});
+    startSaving(async () => {
+      const res = await completeOwnPatientProfileAction(payload);
+      if (res.success && res.data) {
+        const completedPatient: Client = {
+          ...res.data,
+          cadastro_completo: res.data.cadastro_completo ?? true,
+        };
+        toast({
+          type: "success",
+          title: "Cadastro concluído!",
+          description:
+            res.message ||
+            "Seus dados foram salvos e os agendamentos já estão liberados.",
+        });
+        onCompleted(completedPatient);
+      } else {
+        if (res.errors) {
+          const mapped: Record<string, string> = {};
+          Object.entries(res.errors).forEach(([k, msgs]) => {
+            if (msgs?.[0]) mapped[k] = msgs[0];
+          });
+          setFieldErrors(mapped);
+        }
+        const errMsg =
+          res.message || "Não foi possível salvar seus dados cadastrais.";
+        setFormError(errMsg);
+        toast({
+          type: "error",
+          title: "Não foi possível concluir o cadastro",
+          description: errMsg,
+        });
+      }
+    });
+  };
+
+  return (
+    <section
+      id="patient-onboarding-card"
+      className="bg-surface-container-lowest border border-outline rounded-md-2xl p-4 sm:p-6 lg:p-8 shadow-sm space-y-6"
+    >
+      {/* Cabeçalho de destaque do Onboarding */}
+      <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-4 p-4 sm:p-5 rounded-md-2xl bg-warning-container/40 border border-outline-variant">
+        <div className="flex items-start gap-3">
+          <div className="p-2.5 rounded-md-lg bg-warning-container text-on-warning-container shrink-0">
+            <UserCheck className="w-5 h-5" />
+          </div>
+          <div className="space-y-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-base sm:text-lg font-bold text-on-surface leading-tight">
+                Complete seu cadastro para agendar atendimentos
+              </h2>
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-warning-container text-on-warning-container border border-warning/30">
+                Obrigatório
+              </span>
+            </div>
+            <p className="text-xs sm:text-sm text-on-surface-variant leading-relaxed">
+              Preencha seus dados pessoais e endereço abaixo. Assim que concluir, a marcação de consultas e todas as áreas do portal serão liberadas imediatamente.
+            </p>
+          </div>
+        </div>
+      </div>
+
+      {formError && (
+        <div className="p-3.5 rounded-md-lg bg-error-container text-on-error-container border border-error/30 text-xs flex items-center gap-2">
+          <AlertCircle className="w-4 h-4 shrink-0" />
+          <span>{formError}</span>
+        </div>
+      )}
+
+      <form onSubmit={handleSubmit} className="space-y-6">
+        {/* Bloco 1: Identificação Pessoal */}
+        <div className="space-y-4">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-on-surface-variant flex items-center gap-1.5">
+            <UserIcon className="w-3.5 h-3.5 text-primary" />
+            <span>Dados Pessoais e Contato</span>
+          </h3>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* Nome completo */}
+            <div>
+              <label
+                htmlFor="onboarding-nome"
+                className="block text-xs font-semibold text-on-surface mb-1.5"
+              >
+                Nome completo *
+              </label>
+              <input
+                ref={firstInputRef}
+                id="onboarding-nome"
+                type="text"
+                required
+                value={nome}
+                onChange={(e) => {
+                  setNome(e.target.value);
+                  clearFieldError("nome");
+                }}
+                placeholder="Digite seu nome completo"
+                className={`w-full min-h-[44px] px-3.5 py-2.5 text-sm rounded-md-lg border bg-surface-container-lowest text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 ${
+                  fieldErrors.nome
+                    ? "border-error focus:ring-error/20"
+                    : "border-outline-variant focus:ring-primary/20 focus:border-primary"
+                }`}
+              />
+              {fieldErrors.nome && (
+                <p className="text-xs text-error mt-1 flex items-center gap-1">
+                  <AlertCircle className="w-3 h-3 shrink-0" /> {fieldErrors.nome}
+                </p>
+              )}
+            </div>
+
+            {/* E-mail (somente leitura) */}
+            <div>
+              <label
+                htmlFor="onboarding-email"
+                className="block text-xs font-semibold text-on-surface mb-1.5"
+              >
+                E-mail da conta (somente leitura)
+              </label>
+              <input
+                id="onboarding-email"
+                type="email"
+                readOnly
+                value={initialEmail}
+                className="w-full min-h-[44px] px-3.5 py-2.5 text-sm rounded-md-lg border border-outline-variant bg-surface-container text-on-surface-variant cursor-not-allowed"
+              />
+            </div>
+
+            {/* Data de nascimento + Idade calculada */}
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label
+                  htmlFor="onboarding-nascimento"
+                  className="text-xs font-semibold text-on-surface"
+                >
+                  Data de nascimento *
+                </label>
+                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-primary-container text-on-primary-container">
+                  {idade !== null ? `${idade} anos` : "Idade automática"}
+                </span>
+              </div>
+              <input
+                id="onboarding-nascimento"
+                type="date"
+                required
+                value={dataNascimento}
+                onChange={(e) => {
+                  setDataNascimento(e.target.value);
+                  clearFieldError("data_nascimento");
+                  clearFieldError("idade");
+                }}
+                className={`w-full min-h-[44px] px-3.5 py-2.5 text-sm rounded-md-lg border bg-surface-container-lowest text-on-surface focus:outline-none focus:ring-2 ${
+                  fieldErrors.data_nascimento || fieldErrors.idade
+                    ? "border-error focus:ring-error/20"
+                    : "border-outline-variant focus:ring-primary/20 focus:border-primary"
+                }`}
+              />
+              {(fieldErrors.data_nascimento || fieldErrors.idade) && (
+                <p className="text-xs text-error mt-1 flex items-center gap-1">
+                  <AlertCircle className="w-3 h-3 shrink-0" />{" "}
+                  {fieldErrors.data_nascimento || fieldErrors.idade}
+                </p>
+              )}
+            </div>
+
+            {/* Sexo */}
+            <div>
+              <label
+                htmlFor="onboarding-sexo"
+                className="block text-xs font-semibold text-on-surface mb-1.5"
+              >
+                Sexo *
+              </label>
+              <select
+                id="onboarding-sexo"
+                required
+                value={sexo}
+                onChange={(e) => {
+                  setSexo(e.target.value as "Masculino" | "Feminino" | "Outros");
+                  clearFieldError("sexo");
+                }}
+                className="w-full min-h-[44px] px-3.5 py-2.5 text-sm rounded-md-lg border border-outline-variant bg-surface-container-lowest text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
+              >
+                <option value="Feminino">Feminino</option>
+                <option value="Masculino">Masculino</option>
+                <option value="Outros">Outros</option>
+              </select>
+            </div>
+
+            {/* CPF */}
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label
+                  htmlFor="onboarding-cpf"
+                  className="text-xs font-semibold text-on-surface"
+                >
+                  CPF *
+                </label>
+                {cpfValidState !== null && (
+                  <span
+                    className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                      cpfValidState
+                        ? "bg-success-container text-on-success-container"
+                        : "bg-error-container text-on-error-container"
+                    }`}
+                  >
+                    {cpfValidState ? (
+                      <>
+                        <CheckCircle2 className="w-3 h-3" /> Válido
+                      </>
+                    ) : (
+                      <>
+                        <AlertCircle className="w-3 h-3" /> Inválido
+                      </>
+                    )}
+                  </span>
+                )}
+              </div>
+              <input
+                id="onboarding-cpf"
+                type="text"
+                inputMode="numeric"
+                required
+                maxLength={14}
+                placeholder="000.000.000-00"
+                value={cpf}
+                onChange={(e) => {
+                  setCpf(formatCPF(e.target.value));
+                  clearFieldError("cpf");
+                }}
+                className={`w-full min-h-[44px] px-3.5 py-2.5 text-sm rounded-md-lg border bg-surface-container-lowest text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 ${
+                  fieldErrors.cpf
+                    ? "border-error focus:ring-error/20"
+                    : "border-outline-variant focus:ring-primary/20 focus:border-primary"
+                }`}
+              />
+              {fieldErrors.cpf && (
+                <p className="text-xs text-error mt-1 flex items-center gap-1">
+                  <AlertCircle className="w-3 h-3 shrink-0" /> {fieldErrors.cpf}
+                </p>
+              )}
+            </div>
+
+            {/* Telefone / WhatsApp */}
+            <div>
+              <label
+                htmlFor="onboarding-telefone"
+                className="block text-xs font-semibold text-on-surface mb-1.5"
+              >
+                Telefone / WhatsApp *
+              </label>
+              <input
+                id="onboarding-telefone"
+                type="tel"
+                inputMode="tel"
+                required
+                maxLength={15}
+                placeholder="(71) 98765-4321"
+                value={telefone}
+                onChange={(e) => {
+                  setTelefone(formatPhone(e.target.value));
+                  clearFieldError("telefone");
+                }}
+                className={`w-full min-h-[44px] px-3.5 py-2.5 text-sm rounded-md-lg border bg-surface-container-lowest text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 ${
+                  fieldErrors.telefone
+                    ? "border-error focus:ring-error/20"
+                    : "border-outline-variant focus:ring-primary/20 focus:border-primary"
+                }`}
+              />
+              {fieldErrors.telefone && (
+                <p className="text-xs text-error mt-1 flex items-center gap-1">
+                  <AlertCircle className="w-3 h-3 shrink-0" />{" "}
+                  {fieldErrors.telefone}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Bloco 2: Endereço */}
+        <div className="space-y-4 pt-4 border-t border-outline-variant">
+          <h3 className="text-xs font-bold uppercase tracking-wider text-on-surface-variant flex items-center gap-1.5">
+            <MapPin className="w-3.5 h-3.5 text-primary" />
+            <span>Endereço</span>
+          </h3>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            {/* CEP */}
+            <div>
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label
+                  htmlFor="onboarding-cep"
+                  className="text-xs font-semibold text-on-surface"
+                >
+                  CEP
+                </label>
+                {isSearchingCep && (
+                  <span className="text-[11px] font-medium text-primary flex items-center gap-1">
+                    <Loader2 className="w-3 h-3 animate-spin" /> Buscando...
+                  </span>
+                )}
+              </div>
+              <div className="relative">
+                <input
+                  id="onboarding-cep"
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={9}
+                  placeholder="00000-000"
+                  value={cep}
+                  onChange={handleCepChange}
+                  className={`w-full min-h-[44px] pl-3.5 pr-11 py-2.5 text-sm rounded-md-lg border bg-surface-container-lowest text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 ${
+                    fieldErrors.cep
+                      ? "border-error focus:ring-error/20"
+                      : "border-outline-variant focus:ring-primary/20 focus:border-primary"
+                  }`}
+                />
+                <button
+                  type="button"
+                  onClick={() => void searchCepAddress(cep)}
+                  disabled={isSearchingCep || cep.replace(/\D/g, "").length !== 8}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-md-md text-on-surface-variant hover:text-primary disabled:opacity-40 cursor-pointer"
+                  title="Buscar endereço pelo CEP"
+                >
+                  <Search className="w-4 h-4" />
+                </button>
+              </div>
+              {fieldErrors.cep && (
+                <p className="text-xs text-error mt-1 flex items-center gap-1">
+                  <AlertCircle className="w-3 h-3 shrink-0" /> {fieldErrors.cep}
+                </p>
+              )}
+              {cepFeedback && (
+                <p
+                  className={`text-[11px] mt-1 ${
+                    cepFeedback.type === "success"
+                      ? "text-success font-medium"
+                      : cepFeedback.type === "error"
+                      ? "text-error"
+                      : "text-on-surface-variant"
+                  }`}
+                >
+                  {cepFeedback.message}
+                </p>
+              )}
+            </div>
+
+            {/* Logradouro */}
+            <div>
+              <label
+                htmlFor="onboarding-logradouro"
+                className="block text-xs font-semibold text-on-surface mb-1.5"
+              >
+                Logradouro (Rua, Av., etc.) *
+              </label>
+              <input
+                id="onboarding-logradouro"
+                type="text"
+                required
+                placeholder="Ex.: Avenida Garibaldi"
+                value={logradouro}
+                onChange={(e) => {
+                  setLogradouro(e.target.value);
+                  clearFieldError("logradouro");
+                }}
+                className={`w-full min-h-[44px] px-3.5 py-2.5 text-sm rounded-md-lg border bg-surface-container-lowest text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 ${
+                  fieldErrors.logradouro
+                    ? "border-error focus:ring-error/20"
+                    : "border-outline-variant focus:ring-primary/20 focus:border-primary"
+                }`}
+              />
+              {fieldErrors.logradouro && (
+                <p className="text-xs text-error mt-1 flex items-center gap-1">
+                  <AlertCircle className="w-3 h-3 shrink-0" />{" "}
+                  {fieldErrors.logradouro}
+                </p>
+              )}
+            </div>
+
+            {/* Número */}
+            <div>
+              <label
+                htmlFor="onboarding-numero"
+                className="block text-xs font-semibold text-on-surface mb-1.5"
+              >
+                Número *
+              </label>
+              <input
+                id="onboarding-numero"
+                type="text"
+                required
+                placeholder="Ex.: 120 ou S/N"
+                value={numero}
+                onChange={(e) => {
+                  setNumero(e.target.value);
+                  clearFieldError("numero");
+                }}
+                className={`w-full min-h-[44px] px-3.5 py-2.5 text-sm rounded-md-lg border bg-surface-container-lowest text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 ${
+                  fieldErrors.numero
+                    ? "border-error focus:ring-error/20"
+                    : "border-outline-variant focus:ring-primary/20 focus:border-primary"
+                }`}
+              />
+              {fieldErrors.numero && (
+                <p className="text-xs text-error mt-1 flex items-center gap-1">
+                  <AlertCircle className="w-3 h-3 shrink-0" />{" "}
+                  {fieldErrors.numero}
+                </p>
+              )}
+            </div>
+
+            {/* Complemento */}
+            <div>
+              <label
+                htmlFor="onboarding-complemento"
+                className="block text-xs font-semibold text-on-surface mb-1.5"
+              >
+                Complemento (opcional)
+              </label>
+              <input
+                id="onboarding-complemento"
+                type="text"
+                placeholder="Apto, bloco, referência..."
+                value={complemento}
+                onChange={(e) => setComplemento(e.target.value)}
+                className="w-full min-h-[44px] px-3.5 py-2.5 text-sm rounded-md-lg border border-outline-variant bg-surface-container-lowest text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
+              />
+            </div>
+
+            {/* Estado (UF) */}
+            <div>
+              <label
+                htmlFor="onboarding-estado"
+                className="block text-xs font-semibold text-on-surface mb-1.5"
+              >
+                Estado (UF) *
+              </label>
+              <select
+                id="onboarding-estado"
+                required
+                value={estado}
+                onChange={(e) => handleEstadoChange(e.target.value)}
+                className={`w-full min-h-[44px] px-3.5 py-2.5 text-sm rounded-md-lg border bg-surface-container-lowest text-on-surface focus:outline-none focus:ring-2 ${
+                  fieldErrors.estado
+                    ? "border-error focus:ring-error/20"
+                    : "border-outline-variant focus:ring-primary/20 focus:border-primary"
+                }`}
+              >
+                <option value="">Selecione o estado (UF)</option>
+                {BRAZILIAN_STATES.map((st) => (
+                  <option key={st.uf} value={st.uf}>
+                    {st.uf} — {st.name}
+                  </option>
+                ))}
+              </select>
+              {fieldErrors.estado && (
+                <p className="text-xs text-error mt-1 flex items-center gap-1">
+                  <AlertCircle className="w-3 h-3 shrink-0" />{" "}
+                  {fieldErrors.estado}
+                </p>
+              )}
+            </div>
+
+            {/* Cidade */}
+            <div>
+              <label
+                htmlFor="onboarding-cidade"
+                className="block text-xs font-semibold text-on-surface mb-1.5"
+              >
+                Cidade *
+              </label>
+              <select
+                id="onboarding-cidade"
+                disabled={!estado}
+                value={
+                  !estado
+                    ? ""
+                    : isPredefinedCity
+                    ? cidade
+                    : cidade
+                    ? "Outra"
+                    : ""
+                }
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setCidade(val === "Outra" ? "Outra" : val);
+                  clearFieldError("cidade");
+                }}
+                className={`w-full min-h-[44px] px-3.5 py-2.5 text-sm rounded-md-lg border bg-surface-container-lowest text-on-surface focus:outline-none focus:ring-2 disabled:opacity-60 disabled:cursor-not-allowed ${
+                  fieldErrors.cidade
+                    ? "border-error focus:ring-error/20"
+                    : "border-outline-variant focus:ring-primary/20 focus:border-primary"
+                }`}
+              >
+                <option value="">
+                  {estado ? "Selecione a cidade" : "Selecione o estado primeiro"}
+                </option>
+                {availableCities.map((cityName) => (
+                  <option key={cityName} value={cityName}>
+                    {cityName === "Outra" ? "Outra (especificar)" : cityName}
+                  </option>
+                ))}
+                {Boolean(
+                  estado && cidade && !isPredefinedCity && cidade !== "Outra"
+                ) && <option value="Outra">{cidade} (Personalizada)</option>}
+              </select>
+
+              {Boolean(
+                estado && (cidade === "Outra" || (cidade && !isPredefinedCity))
+              ) && (
+                <input
+                  id="onboarding-cidade-custom"
+                  type="text"
+                  required
+                  placeholder="Digite o nome da sua cidade"
+                  value={cidade === "Outra" ? "" : cidade}
+                  onChange={(e) => {
+                    setCidade(e.target.value);
+                    clearFieldError("cidade");
+                  }}
+                  className="mt-2 w-full min-h-[44px] px-3.5 py-2.5 text-sm rounded-md-lg border border-primary/50 bg-primary-container/20 text-on-surface placeholder:text-on-surface-variant focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
+                />
+              )}
+              {fieldErrors.cidade && (
+                <p className="text-xs text-error mt-1 flex items-center gap-1">
+                  <AlertCircle className="w-3 h-3 shrink-0" />{" "}
+                  {fieldErrors.cidade}
+                </p>
+              )}
+            </div>
+          </div>
+        </div>
+
+        {/* Botão de submissão */}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pt-4 border-t border-outline-variant">
+          <p className="text-xs text-on-surface-variant">
+            Seus dados são protegidos e utilizados apenas para atendimento clínico.
+          </p>
+          <button
+            id="submit-patient-onboarding-btn"
+            type="submit"
+            disabled={isSaving}
+            className="min-h-[44px] inline-flex items-center justify-center gap-2 px-6 py-2.5 rounded-full text-sm font-bold bg-primary text-on-primary hover:opacity-90 disabled:opacity-50 transition-all cursor-pointer shadow-xs shrink-0"
+          >
+            {isSaving ? (
+              <>
+                <Loader2 className="w-4 h-4 animate-spin" />
+                <span>Salvando cadastro...</span>
+              </>
+            ) : (
+              <>
+                <CheckCircle2 className="w-4 h-4" />
+                <span>Concluir Cadastro e Liberar Agendamentos</span>
+              </>
+            )}
+          </button>
+        </div>
+      </form>
+    </section>
+  );
+}
+
 export function PatientPortal({ user, onLogout }: PatientPortalProps) {
+  const { toast } = useToast();
   const [activeTab, setActiveTab] = useState<"ficha" | "prontuario" | "agendamentos">("prontuario");
-  const [patientData, setPatientData] = useState<any>(null);
+  const [patientData, setPatientData] = useState<Client | null>(null);
+  const [profileFallback, setProfileFallback] = useState<PatientProfileFallback | null>(null);
   const [clinicalHistory, setClinicalHistory] = useState<any>(null);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
@@ -55,9 +828,31 @@ export function PatientPortal({ user, onLogout }: PatientPortalProps) {
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [showConfirmDeletePhoto, setShowConfirmDeletePhoto] = useState(false);
   const [isDeletingPhoto, setIsDeletingPhoto] = useState(false);
+  const [onboardingSuccessMessage, setOnboardingSuccessMessage] = useState<string | null>(null);
+  const onboardingSectionRef = useRef<HTMLDivElement | null>(null);
+  const onboardingFirstInputRef = useRef<HTMLInputElement | null>(null);
 
   const userId = user?.id;
   const userEmail = (user?.email || "").toLowerCase().trim();
+  const isRegistrationComplete = Boolean(
+    patientData && patientData.cadastro_completo === true
+  );
+
+  const handleRedirectToOnboarding = () => {
+    toast({
+      type: "info",
+      title: "Cadastro obrigatório para agendar",
+      description:
+        "Complete seu cadastro abaixo para liberar a marcação de consultas.",
+    });
+    onboardingSectionRef.current?.scrollIntoView({
+      behavior: "smooth",
+      block: "start",
+    });
+    window.setTimeout(() => {
+      onboardingFirstInputRef.current?.focus();
+    }, 350);
+  };
 
   const handleConfirmDeletePhoto = async () => {
     if (!patientData?.id) return;
@@ -110,60 +905,54 @@ export function PatientPortal({ user, onLogout }: PatientPortalProps) {
       setIsLoading(true);
       setErrorMessage(null);
       try {
-        const supabase = getSupabaseClient();
-        if (!supabase) {
-          if (isMounted) setErrorMessage("Não foi possível conectar ao banco de dados.");
-          return;
-        }
-
-        let query = supabase
-          .from("pacientes")
-          .select("id, nome, cpf, data_nascimento, idade, email, sexo, telefone, logradouro, numero, complemento, estado, cidade, cep, foto_perfil, user_id, status")
-          .is("deleted_at", null);
-        if (userId) {
-          query = query.or(`user_id.eq.${userId},email.ilike.${userEmail}`);
-        } else {
-          query = query.ilike("email", userEmail);
-        }
-
-        const { data, error } = await query.maybeSingle();
+        const res = await getOwnPatientProfileAction();
 
         if (!isMounted) return;
 
-        if (error) {
-          console.error("Erro ao consultar tabela de pacientes:", error.message);
-          setErrorMessage("Erro ao consultar seus dados cadastrais.");
-        } else if (data) {
-          setPatientData(data);
+        if (!res.success || !res.data) {
+          setErrorMessage(
+            res.message || "Erro ao consultar seus dados cadastrais."
+          );
+          return;
+        }
 
-          // Busca do histórico clínico do paciente
-          const { data: historyData } = await supabase
-            .from('historico_clinico')
-            .select('*')
-            .eq('paciente_id', data.id)
-            .maybeSingle();
+        const loadedPatient = res.data.patient;
+        setPatientData(loadedPatient);
+        setProfileFallback(res.data.profile);
 
-          if (isMounted) {
-            setClinicalHistory(historyData || null);
+        if (loadedPatient?.id) {
+          const supabase = getSupabaseClient();
+          if (supabase) {
+            const { data: historyData } = await supabase
+              .from("historico_clinico")
+              .select("*")
+              .eq("paciente_id", loadedPatient.id)
+              .maybeSingle();
+
+            if (isMounted) {
+              setClinicalHistory(historyData || null);
+            }
           }
         } else {
-          setPatientData(null);
           setClinicalHistory(null);
         }
       } catch (err: any) {
         console.error("Falha inesperada:", err);
-        if (isMounted) setErrorMessage("Falha na sincronização dos dados do paciente.");
+        if (isMounted) {
+          setErrorMessage("Falha na sincronização dos dados do paciente.");
+        }
       } finally {
         if (isMounted) setIsLoading(false);
       }
     }
 
-    loadPatientRecord();
+    void loadPatientRecord();
 
     const supabase = getSupabaseClient();
-    const { data: { subscription } } = supabase?.auth.onAuthStateChange((_event, session) => {
+    const {
+      data: { subscription },
+    } = supabase?.auth.onAuthStateChange((_event, session) => {
       if (!isMounted) return;
-      // Valida se o ID do usuário de fato mudou antes de re-inicializar
       if (session?.user?.id && session.user.id !== userId) {
         // ID mudou, o componente receberá novas props via auth-context
       }
@@ -571,52 +1360,80 @@ export function PatientPortal({ user, onLogout }: PatientPortalProps) {
             </p>
           </div>
         ) : errorMessage ? (
-          <div className="p-4 bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-900/40 rounded-2xl text-xs text-rose-700 dark:text-rose-300 flex items-center gap-3">
+          <div className="p-4 bg-error-container border border-error/30 rounded-md-2xl text-xs text-on-error-container flex items-center gap-3">
             <AlertCircle className="w-4 h-4 shrink-0" />
             <span>{errorMessage}</span>
           </div>
-        ) : !patientData ? (
-          <div className="p-6 bg-amber-50 dark:bg-amber-950/30 border border-amber-200 dark:border-amber-900/40 rounded-3xl text-center space-y-2">
-            <Clock className="w-8 h-8 text-amber-600 mx-auto" />
-            <h3 className="text-sm font-bold text-slate-800 dark:text-slate-200">
-              Cadastro em fase de vinculação
-            </h3>
-            <p className="text-xs text-slate-600 dark:text-slate-400 max-w-md mx-auto">
-              Sua conta ({user?.email}) está ativa, mas ainda não localizamos uma ficha clínica vinculada.
-              Entre em contato com a clínica para sincronizar seu histórico.
-            </p>
-          </div>
         ) : (
           <>
-            {/* Banner MD4 no Topo de Cada Aba (Mobile Retrato, Paisagem e Desktop) */}
-            <div className="w-full min-w-0 box-border rounded-2xl md:rounded-3xl bg-gradient-to-r from-[#003830] via-[#004d40] to-[#022c22] text-white p-4 sm:p-5 lg:p-8 landscape:max-md:py-3 landscape:max-md:px-4 shadow-sm dark:border dark:border-emerald-900/40">
-              <div className="flex items-center gap-2.5 sm:gap-3">
-                {activeTab === "prontuario" ? (
-                  <FileText className="w-5 h-5 sm:w-6 sm:h-6 lg:w-8 lg:h-8 text-emerald-300 shrink-0" />
-                ) : activeTab === "agendamentos" ? (
-                  <Calendar className="w-5 h-5 sm:w-6 sm:h-6 lg:w-8 lg:h-8 text-emerald-300 shrink-0" />
-                ) : (
-                  <UserIcon className="w-5 h-5 sm:w-6 sm:h-6 lg:w-8 lg:h-8 text-emerald-300 shrink-0" />
-                )}
-                <h1 className="text-base sm:text-lg md:text-2xl lg:text-3xl font-bold tracking-tight text-white">
-                  {activeTab === "prontuario"
-                    ? "Documentos & Prescrições Clínicas"
-                    : activeTab === "agendamentos"
-                    ? "Agendamentos & Consultas"
-                    : "Meus Dados Cadastrais"}
-                </h1>
+            {/* Feedback de conclusão de cadastro */}
+            {onboardingSuccessMessage && (
+              <div className="p-4 rounded-md-2xl bg-success-container text-on-success-container border border-success/30 flex items-center justify-between gap-3 text-xs sm:text-sm">
+                <div className="flex items-center gap-2.5">
+                  <CheckCircle2 className="w-5 h-5 shrink-0" />
+                  <span className="font-semibold">{onboardingSuccessMessage}</span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOnboardingSuccessMessage(null)}
+                  className="min-h-[36px] min-w-[36px] inline-flex items-center justify-center rounded-full hover:bg-surface-container-lowest/30 transition-colors cursor-pointer shrink-0"
+                  aria-label="Fechar aviso"
+                >
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <p className="text-[11px] sm:text-xs md:text-sm text-emerald-200/85 font-medium mt-0.5 sm:mt-1 leading-snug">
-                {activeTab === "prontuario"
-                  ? "Receituários, solicitações de exames e orientações de home care ativas."
-                  : activeTab === "agendamentos"
-                  ? "Histórico e marcação de atendimentos presenciais."
-                  : "Informações de cadastro e contato do paciente."}
-              </p>
-            </div>
+            )}
+
+            {/* Card de Onboarding Obrigatório quando não há ficha ou cadastro_completo === false */}
+            {!isRegistrationComplete && (
+              <div ref={onboardingSectionRef}>
+                <PatientOnboardingCard
+                  patient={patientData}
+                  profile={profileFallback}
+                  fallbackEmail={userEmail}
+                  fallbackName={user?.name || user?.nome || ""}
+                  firstInputRef={onboardingFirstInputRef}
+                  onCompleted={(completedPatient) => {
+                    setPatientData(completedPatient);
+                    setOnboardingSuccessMessage(
+                      "Cadastro completo! Agendamentos e todas as áreas do portal foram liberados."
+                    );
+                  }}
+                />
+              </div>
+            )}
+
+            {/* Banner MD4 no Topo de Cada Aba (Mobile Retrato, Paisagem e Desktop) */}
+            {patientData && (
+              <div className="w-full min-w-0 box-border rounded-2xl md:rounded-3xl bg-gradient-to-r from-[#003830] via-[#004d40] to-[#022c22] text-white p-4 sm:p-5 lg:p-8 landscape:max-md:py-3 landscape:max-md:px-4 shadow-sm dark:border dark:border-emerald-900/40">
+                <div className="flex items-center gap-2.5 sm:gap-3">
+                  {activeTab === "prontuario" ? (
+                    <FileText className="w-5 h-5 sm:w-6 sm:h-6 lg:w-8 lg:h-8 text-emerald-300 shrink-0" />
+                  ) : activeTab === "agendamentos" ? (
+                    <Calendar className="w-5 h-5 sm:w-6 sm:h-6 lg:w-8 lg:h-8 text-emerald-300 shrink-0" />
+                  ) : (
+                    <UserIcon className="w-5 h-5 sm:w-6 sm:h-6 lg:w-8 lg:h-8 text-emerald-300 shrink-0" />
+                  )}
+                  <h1 className="text-base sm:text-lg md:text-2xl lg:text-3xl font-bold tracking-tight text-white">
+                    {activeTab === "prontuario"
+                      ? "Documentos & Prescrições Clínicas"
+                      : activeTab === "agendamentos"
+                      ? "Agendamentos & Consultas"
+                      : "Meus Dados Cadastrais"}
+                  </h1>
+                </div>
+                <p className="text-[11px] sm:text-xs md:text-sm text-emerald-200/85 font-medium mt-0.5 sm:mt-1 leading-snug">
+                  {activeTab === "prontuario"
+                    ? "Receituários, solicitações de exames e orientações de home care ativas."
+                    : activeTab === "agendamentos"
+                    ? "Histórico e marcação de atendimentos presenciais."
+                    : "Informações de cadastro e contato do paciente."}
+                </p>
+              </div>
+            )}
 
             {/* ABA: DOCUMENTOS (Receituário & Fórmulas Magistrais & Home Care) */}
-            {activeTab === "prontuario" && (
+            {activeTab === "prontuario" && patientData && (
               <div className="w-full">
                 <PatientClinicalTabs
                   client={patientData}
@@ -627,7 +1444,7 @@ export function PatientPortal({ user, onLogout }: PatientPortalProps) {
             )}
 
             {/* ABA: MINHA FICHA */}
-            {activeTab === "ficha" && (
+            {activeTab === "ficha" && patientData && (
               <div className="space-y-6">
                 {/* 1. DADOS CADASTRAIS DO PACIENTE */}
                 <div className="bg-white dark:bg-slate-900 rounded-3xl border border-outline p-6 shadow-2xs space-y-6">
@@ -720,36 +1537,41 @@ export function PatientPortal({ user, onLogout }: PatientPortalProps) {
                   </div>
 
                   <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4 text-xs">
-                    <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60">
-                      <span className="text-[10px] text-slate-400 block font-medium">Nome Completo</span>
-                      <span className="font-semibold text-slate-800 dark:text-slate-200">{patientData.nome}</span>
+                    <div className="p-3 rounded-md-lg bg-surface-container border border-outline-variant">
+                      <span className="text-[10px] text-on-surface-variant block font-medium">Nome Completo</span>
+                      <span className="font-semibold text-on-surface">{patientData.nome}</span>
                     </div>
-                    <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60">
-                      <span className="text-[10px] text-slate-400 block font-medium">CPF</span>
-                      <span className="font-semibold text-slate-800 dark:text-slate-200">{patientData.cpf}</span>
+                    <div className="p-3 rounded-md-lg bg-surface-container border border-outline-variant">
+                      <span className="text-[10px] text-on-surface-variant block font-medium">CPF</span>
+                      <span className="font-semibold text-on-surface">{patientData.cpf || "Não informado"}</span>
                     </div>
-                    <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60">
-                      <span className="text-[10px] text-slate-400 block font-medium">Data de Nascimento / Idade</span>
-                      <span className="font-semibold text-slate-800 dark:text-slate-200">
-                        {formatBirthDate(patientData.data_nascimento)} ({patientData.idade} anos)
+                    <div className="p-3 rounded-md-lg bg-surface-container border border-outline-variant">
+                      <span className="text-[10px] text-on-surface-variant block font-medium">Data de Nascimento / Idade</span>
+                      <span className="font-semibold text-on-surface">
+                        {formatBirthDate(patientData.data_nascimento)}
+                        {patientData.idade !== null && patientData.idade !== undefined
+                          ? ` (${patientData.idade} anos)`
+                          : ""}
                       </span>
                     </div>
-                    <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60">
-                      <span className="text-[10px] text-slate-400 block font-medium">Sexo</span>
-                      <span className="font-semibold text-slate-800 dark:text-slate-200">{patientData.sexo}</span>
+                    <div className="p-3 rounded-md-lg bg-surface-container border border-outline-variant">
+                      <span className="text-[10px] text-on-surface-variant block font-medium">Sexo</span>
+                      <span className="font-semibold text-on-surface">{patientData.sexo || "Não informado"}</span>
                     </div>
-                    <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60">
-                      <span className="text-[10px] text-slate-400 block font-medium">Telefone</span>
-                      <span className="font-semibold text-slate-800 dark:text-slate-200">{patientData.telefone}</span>
+                    <div className="p-3 rounded-md-lg bg-surface-container border border-outline-variant">
+                      <span className="text-[10px] text-on-surface-variant block font-medium">Telefone</span>
+                      <span className="font-semibold text-on-surface">{patientData.telefone || "Não informado"}</span>
                     </div>
-                    <div className="p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60">
-                      <span className="text-[10px] text-slate-400 block font-medium">E-mail Cadastrado</span>
-                      <span className="font-semibold text-slate-800 dark:text-slate-200">{patientData.email}</span>
+                    <div className="p-3 rounded-md-lg bg-surface-container border border-outline-variant">
+                      <span className="text-[10px] text-on-surface-variant block font-medium">E-mail Cadastrado</span>
+                      <span className="font-semibold text-on-surface">{patientData.email}</span>
                     </div>
-                    <div className="sm:col-span-2 md:col-span-3 p-3 rounded-2xl bg-slate-50 dark:bg-slate-800/60 border border-slate-200/80 dark:border-slate-700/60">
-                      <span className="text-[10px] text-slate-400 block font-medium">Endereço</span>
-                      <span className="font-semibold text-slate-800 dark:text-slate-200">
-                        {patientData.logradouro}, {patientData.numero} {patientData.complemento ? `- ${patientData.complemento}` : ""} • {patientData.cidade}/{patientData.estado} {patientData.cep ? `(CEP: ${patientData.cep})` : ""}
+                    <div className="sm:col-span-2 md:col-span-3 p-3 rounded-md-lg bg-surface-container border border-outline-variant">
+                      <span className="text-[10px] text-on-surface-variant block font-medium">Endereço</span>
+                      <span className="font-semibold text-on-surface">
+                        {patientData.logradouro || patientData.cidade || patientData.estado
+                          ? `${patientData.logradouro || "—"}${patientData.numero ? `, ${patientData.numero}` : ""}${patientData.complemento ? ` - ${patientData.complemento}` : ""} • ${[patientData.cidade, patientData.estado].filter(Boolean).join("/") || "—"}${patientData.cep ? ` (CEP: ${patientData.cep})` : ""}`
+                          : "Não informado"}
                       </span>
                     </div>
                   </div>
@@ -1041,8 +1863,53 @@ export function PatientPortal({ user, onLogout }: PatientPortalProps) {
 
             {/* ABA: AGENDAMENTOS */}
             {activeTab === "agendamentos" && (
-              <div className="bg-white dark:bg-slate-900 rounded-3xl border border-outline p-4 sm:p-6 shadow-2xs">
-                <AppointmentTableView clientId={patientData?.id} patientData={patientData} />
+              <div className="bg-surface-container-lowest rounded-md-2xl border border-outline p-4 sm:p-6 shadow-2xs space-y-4">
+                {!isRegistrationComplete && (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-md-lg bg-warning-container/40 border border-outline-variant text-xs">
+                    <div className="flex items-center gap-2.5 text-on-warning-container">
+                      <Lock className="w-4 h-4 shrink-0" />
+                      <span className="font-medium">
+                        Novos agendamentos estão bloqueados até a conclusão do seu cadastro.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleRedirectToOnboarding}
+                      className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full text-xs font-semibold bg-primary text-on-primary hover:opacity-90 transition-all cursor-pointer shrink-0 whitespace-nowrap"
+                    >
+                      <span>Completar Cadastro</span>
+                    </button>
+                  </div>
+                )}
+
+                {patientData ? (
+                  <AppointmentTableView
+                    clientId={patientData.id}
+                    patientData={patientData}
+                    isProfileComplete={isRegistrationComplete}
+                    onRequireProfileCompletion={handleRedirectToOnboarding}
+                  />
+                ) : (
+                  <div className="py-10 px-4 text-center space-y-3">
+                    <div className="w-12 h-12 rounded-full bg-warning-container text-on-warning-container mx-auto flex items-center justify-center">
+                      <Lock className="w-5 h-5" />
+                    </div>
+                    <h3 className="text-sm font-bold text-on-surface">
+                      Agendamentos bloqueados até finalizar o cadastro
+                    </h3>
+                    <p className="text-xs text-on-surface-variant max-w-md mx-auto">
+                      Preencha o formulário de cadastro acima para liberar novos agendamentos presenciais.
+                    </p>
+                    <button
+                      type="button"
+                      onClick={handleRedirectToOnboarding}
+                      className="min-h-[44px] inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-full text-xs font-semibold bg-warning-container text-on-warning-container border border-warning/40 hover:opacity-90 transition-all cursor-pointer"
+                    >
+                      <Lock className="w-4 h-4 shrink-0" />
+                      <span>Novo Agendamento</span>
+                    </button>
+                  </div>
+                )}
               </div>
             )}
           </>

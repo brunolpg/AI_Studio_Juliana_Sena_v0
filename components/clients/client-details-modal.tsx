@@ -26,11 +26,44 @@ export function ClientDetailsModal({
     ? { ...client, avatar_url: null, foto_perfil: null }
     : client;
 
-  const formattedBirthDate = new Date(client.data_nascimento + "T00:00:00").toLocaleDateString("pt-BR", {
-    day: "2-digit",
-    month: "2-digit",
-    year: "numeric",
-  });
+  const formattedBirthDate = (() => {
+    if (!client.data_nascimento) return "Não informado";
+    const cleanDate = client.data_nascimento.split("T")[0];
+    const parsed = new Date(`${cleanDate}T00:00:00`);
+    if (isNaN(parsed.getTime())) return "Não informado";
+    return parsed.toLocaleDateString("pt-BR", {
+      day: "2-digit",
+      month: "2-digit",
+      year: "numeric",
+    });
+  })();
+
+  const formattedAge =
+    client.idade !== null && client.idade !== undefined
+      ? `${client.idade} anos`
+      : "Não informado";
+
+  const formattedAddress = (() => {
+    const streetPart = [
+      client.logradouro,
+      client.numero ? `nº ${client.numero}` : null,
+    ]
+      .filter(Boolean)
+      .join(", ");
+    const complementPart = client.complemento ? `(${client.complemento})` : "";
+    const cityStatePart = [client.cidade, client.estado].filter(Boolean).join(" / ");
+    const cepPart = client.cep ? `CEP: ${client.cep}` : "";
+
+    const segments = [
+      cepPart,
+      [streetPart, complementPart].filter(Boolean).join(" "),
+      cityStatePart,
+    ].filter(Boolean);
+
+    return segments.length > 0 ? segments.join(" — ") : "Endereço não informado";
+  })();
+
+  const isPreRegistration = client.cadastro_completo === false;
 
   const formattedCreatedAt = new Date(client.created_at).toLocaleString("pt-BR", {
     dateStyle: "short",
@@ -61,8 +94,8 @@ export function ClientDetailsModal({
               {client.nome.charAt(0)}
             </div>
             <div>
-              <div className="flex items-center gap-2">
-                <h3 className="font-semibold text-slate-900 dark:text-slate-100 text-lg leading-tight">
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-semibold text-on-surface text-lg leading-tight">
                   {client.nome}
                 </h3>
                 <span
@@ -71,16 +104,21 @@ export function ClientDetailsModal({
                       ? "bg-error-container text-on-error-container border border-error/30"
                       : client.status === "Ativo"
                       ? "bg-success-container text-on-success-container border border-success/30"
-                      : "bg-slate-100 text-slate-600 dark:bg-slate-800/80 dark:text-slate-300 border border-slate-200 dark:border-slate-700"
+                      : "bg-surface-container-high text-on-surface-variant border border-outline-variant"
                   }`}
                 >
                   {client.deleted_at ? "Excluído (Lixeira)" : client.status}
                 </span>
+                {isPreRegistration && !client.deleted_at && (
+                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-warning-container text-on-warning-container border border-warning/30 shadow-2xs">
+                    Pré-cadastro
+                  </span>
+                )}
               </div>
-              <p className="text-xs text-slate-600 dark:text-slate-400 mt-0.5 flex items-center gap-2">
-                <span>CPF: {client.cpf}</span>
+              <p className="text-xs text-on-surface-variant mt-0.5 flex items-center gap-2">
+                <span>CPF: {client.cpf || "Não informado"}</span>
                 <span>•</span>
-                <span>{client.sexo}</span>
+                <span>{client.sexo || "Não informado"}</span>
               </p>
             </div>
           </div>
@@ -98,27 +136,27 @@ export function ClientDetailsModal({
         <div className="p-6 space-y-6 overflow-y-auto flex-1 min-h-0">
           {/* Quick Metrics */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-            <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 shadow-2xs">
-              <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400 block">Idade Atual</span>
-              <span className="text-lg font-bold text-teal-600 dark:text-teal-400">
-                {client.idade} anos
+            <div className="p-3.5 rounded-md-lg border border-outline-variant bg-surface-container shadow-2xs">
+              <span className="text-[11px] font-medium text-on-surface-variant block">Idade Atual</span>
+              <span className="text-lg font-bold text-primary">
+                {formattedAge}
               </span>
             </div>
-            <div className="p-3.5 rounded-2xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50 shadow-2xs">
-              <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400 block">Nascimento</span>
-              <span className="text-sm font-semibold text-slate-800 dark:text-slate-200">
+            <div className="p-3.5 rounded-md-lg border border-outline-variant bg-surface-container shadow-2xs">
+              <span className="text-[11px] font-medium text-on-surface-variant block">Nascimento</span>
+              <span className="text-sm font-semibold text-on-surface">
                 {formattedBirthDate}
               </span>
             </div>
-            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
-              <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400 block">Estado / UF</span>
-              <span className="text-sm font-semibold text-slate-800 dark:text-slate-200">
-                {client.estado}
+            <div className="p-3.5 rounded-md-lg border border-outline-variant bg-surface-container">
+              <span className="text-[11px] font-medium text-on-surface-variant block">Estado / UF</span>
+              <span className="text-sm font-semibold text-on-surface">
+                {client.estado || "Não informado"}
               </span>
             </div>
-            <div className="p-3.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-800/50">
-              <span className="text-[11px] font-medium text-slate-600 dark:text-slate-400 block">Profissão</span>
-              <span className="text-sm font-semibold text-slate-800 dark:text-slate-200 truncate block">
+            <div className="p-3.5 rounded-md-lg border border-outline-variant bg-surface-container">
+              <span className="text-[11px] font-medium text-on-surface-variant block">Profissão</span>
+              <span className="text-sm font-semibold text-on-surface truncate block">
                 {client.profissao || "Não informada"}
               </span>
             </div>
@@ -126,32 +164,32 @@ export function ClientDetailsModal({
 
           {/* Contact & Location */}
           <div className="space-y-3">
-            <h4 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400 flex items-center gap-1.5">
+            <h4 className="text-xs font-bold uppercase tracking-wider text-on-surface-variant flex items-center gap-1.5">
               <MapPin className="w-3.5 h-3.5" /> Contato e Localização
             </h4>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-sm">
-              <div className="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-800">
-                <Mail className="w-4 h-4 text-teal-600 flex-shrink-0" />
+              <div className="flex items-center gap-2.5 p-3 rounded-md-lg border border-outline-variant bg-surface-container-lowest">
+                <Mail className="w-4 h-4 text-primary shrink-0" />
                 <div className="min-w-0">
-                  <span className="text-xs text-slate-600 dark:text-slate-400 block">E-mail</span>
-                  <span className="font-medium text-slate-800 dark:text-slate-200 truncate block">{client.email}</span>
+                  <span className="text-xs text-on-surface-variant block">E-mail</span>
+                  <span className="font-medium text-on-surface truncate block">{client.email}</span>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2.5 p-3 rounded-xl border border-slate-200 dark:border-slate-800">
-                <Phone className="w-4 h-4 text-teal-600 flex-shrink-0" />
+              <div className="flex items-center gap-2.5 p-3 rounded-md-lg border border-outline-variant bg-surface-container-lowest">
+                <Phone className="w-4 h-4 text-primary shrink-0" />
                 <div className="min-w-0">
-                  <span className="text-xs text-slate-600 dark:text-slate-400 block">Telefone</span>
-                  <span className="font-medium text-slate-800 dark:text-slate-200">{client.telefone}</span>
+                  <span className="text-xs text-on-surface-variant block">Telefone</span>
+                  <span className="font-medium text-on-surface">
+                    {client.telefone || "Não informado"}
+                  </span>
                 </div>
               </div>
 
-              <div className="sm:col-span-2 p-3 rounded-xl border border-slate-200 dark:border-slate-800">
-                <span className="text-xs text-slate-600 dark:text-slate-400 block mb-1">Endereço Completo</span>
-                <p className="font-medium text-slate-800 dark:text-slate-200">
-                  {client.cep ? `CEP: ${client.cep} — ` : ""}
-                  {client.logradouro}, nº {client.numero}
-                  {client.complemento ? ` (${client.complemento})` : ""} — {client.cidade} / {client.estado}
+              <div className="sm:col-span-2 p-3 rounded-md-lg border border-outline-variant bg-surface-container-lowest">
+                <span className="text-xs text-on-surface-variant block mb-1">Endereço Completo</span>
+                <p className="font-medium text-on-surface">
+                  {formattedAddress}
                 </p>
               </div>
             </div>
@@ -213,9 +251,9 @@ export function ClientDetailsModal({
                   onClose();
                   onEdit(client);
                 }}
-                className="px-5 py-2 text-xs font-bold text-white dark:text-slate-950 bg-teal-700 dark:bg-teal-500 hover:bg-teal-800 dark:hover:bg-teal-400 rounded-full shadow-xs hover:shadow transition-colors md-state-layer cursor-pointer"
+                className="min-h-[44px] px-5 py-2 text-xs font-bold text-on-primary bg-primary hover:opacity-90 rounded-full shadow-xs hover:shadow transition-all md-state-layer cursor-pointer"
               >
-                Editar Paciente
+                {isPreRegistration ? "Completar Ficha" : "Editar Paciente"}
               </button>
             )}
           </div>

@@ -22,8 +22,15 @@ import {
   ArrowUpDown,
   ArrowUp,
   ArrowDown,
+  UserPlus,
+  ClipboardCheck,
+  Clock,
 } from "lucide-react";
-import { getClientsAction, restoreClientAction } from "@/actions/client-actions";
+import {
+  getClientsAction,
+  getPendingAccountProfilesAction,
+  restoreClientAction,
+} from "@/actions/client-actions";
 import {
   buildClientsListCacheKey,
   dedupeSessionRequest,
@@ -39,7 +46,12 @@ import { AppointmentFormModal } from "@/components/appointments/appointment-form
 import { useToast } from "@/components/ui/toast";
 import { useAuth } from "@/components/auth/auth-context";
 import { PatientAvatar } from "@/components/shared/patient-avatar";
-import type { Client, ClientFilter, PaginatedResult } from "@/types/client";
+import type {
+  Client,
+  ClientFilter,
+  PaginatedResult,
+  PendingAccountProfile,
+} from "@/types/client";
 
 const EMPTY_PAGINATED_CLIENTS: PaginatedResult<Client> = {
   data: [],
@@ -60,12 +72,16 @@ export function ClientTableView() {
   const [isPending, startTransition] = useTransition();
   const [searchTerm, setSearchTerm] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"todos" | "Ativo" | "Inativo" | "excluidos">("todos");
+  const [statusFilter, setStatusFilter] = useState<
+    "todos" | "Ativo" | "Inativo" | "incompletos" | "excluidos"
+  >("todos");
   const [currentPage, setCurrentPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
   const [sortBy, setSortBy] = useState<"nome" | "created_at" | "idade" | "cidade">("nome");
   const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [incompleteCount, setIncompleteCount] = useState(0);
+  const [pendingAccounts, setPendingAccounts] = useState<PendingAccountProfile[]>([]);
   const [paginatedData, setPaginatedData] = useState<PaginatedResult<Client>>(() => {
     const initialKey = buildClientsListCacheKey({
       roleScope,
@@ -82,6 +98,10 @@ export function ClientTableView() {
   // Modais
   const [isFormModalOpen, setIsFormModalOpen] = useState(false);
   const [clientToEdit, setClientToEdit] = useState<Client | null>(null);
+  const [prefillForCreate, setPrefillForCreate] = useState<{
+    nome?: string;
+    email?: string;
+  } | null>(null);
 
   const [isDetailsModalOpen, setIsDetailsModalOpen] = useState(false);
   const [clientDetails, setClientDetails] = useState<Client | null>(null);
@@ -93,6 +113,10 @@ export function ClientTableView() {
   const [isScheduleModalOpen, setIsScheduleModalOpen] = useState(false);
   const [patientToSchedule, setPatientToSchedule] = useState<Client | null>(null);
 
+  const isStaffUser =
+    user?.role === "profissional" || user?.role === "administrador";
+  const totalPendingCount = incompleteCount + pendingAccounts.length;
+
   // Debounce da busca
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -101,6 +125,30 @@ export function ClientTableView() {
     }, 300);
     return () => clearTimeout(timer);
   }, [searchTerm]);
+
+  const loadPendingSummary = useCallback(async () => {
+    if (isAuthLoading || !isStaffUser) {
+      setIncompleteCount(0);
+      setPendingAccounts([]);
+      return;
+    }
+
+    try {
+      const [incompleteRes, accountsRes] = await Promise.all([
+        getClientsAction({ status: "incompletos", page: 1, pageSize: 1 }),
+        getPendingAccountProfilesAction(),
+      ]);
+
+      if (incompleteRes.success && incompleteRes.data) {
+        setIncompleteCount(incompleteRes.data.total);
+      }
+      if (accountsRes.success && accountsRes.data) {
+        setPendingAccounts(accountsRes.data);
+      }
+    } catch {
+      // Falha silenciosa no contador auxiliar
+    }
+  }, [isAuthLoading, isStaffUser]);
 
   // Carregar dados via Server Action com cache de sessão e invalidação após mutações
   const loadClients = useCallback(
@@ -120,6 +168,7 @@ export function ClientTableView() {
 
       if (forceRefresh) {
         invalidateClientsCache();
+        void loadPendingSummary();
       } else {
         const cached = getCachedClientsList(cacheKey);
         if (cached) {
@@ -149,6 +198,9 @@ export function ClientTableView() {
           if (res.success && res.data) {
             setCachedClientsList(cacheKey, res.data);
             setPaginatedData(res.data);
+            if (statusFilter === "incompletos" && !debouncedSearch) {
+              setIncompleteCount(res.data.total);
+            }
             setLoadError(null);
           } else {
             const errMsg = res.message || "Não foi possível carregar a lista de pacientes.";
@@ -174,12 +226,27 @@ export function ClientTableView() {
         }
       });
     },
-    [isAuthLoading, roleScope, debouncedSearch, statusFilter, currentPage, pageSize, sortBy, sortOrder, toast]
+    [
+      isAuthLoading,
+      roleScope,
+      debouncedSearch,
+      statusFilter,
+      currentPage,
+      pageSize,
+      sortBy,
+      sortOrder,
+      toast,
+      loadPendingSummary,
+    ]
   );
 
   useEffect(() => {
     loadClients();
   }, [loadClients]);
+
+  useEffect(() => {
+    void loadPendingSummary();
+  }, [loadPendingSummary]);
 
   // Alternância de ordenação
   const handleSort = (column: "nome" | "created_at" | "idade" | "cidade") => {
@@ -196,12 +263,25 @@ export function ClientTableView() {
   const handleOpenCreate = () => {
     requireAuth(() => {
       setClientToEdit(null);
+      setPrefillForCreate(null);
+      setIsFormModalOpen(true);
+    });
+  };
+
+  const handleOpenCreateFromPendingAccount = (account: PendingAccountProfile) => {
+    requireAuth(() => {
+      setClientToEdit(null);
+      setPrefillForCreate({
+        nome: account.nome,
+        email: account.email,
+      });
       setIsFormModalOpen(true);
     });
   };
 
   const handleOpenEdit = (client: Client) => {
     requireAuth(() => {
+      setPrefillForCreate(null);
       setClientToEdit(client);
       setIsFormModalOpen(true);
     });
@@ -308,17 +388,17 @@ export function ClientTableView() {
         {/* Filtro por Status e Botão de Ação */}
         <div className="flex flex-wrap items-center gap-2.5">
           {/* Status Pills MD4 */}
-          <div className="flex items-center p-1 bg-slate-100/90 dark:bg-slate-800/80 rounded-full border border-slate-200/80 dark:border-slate-700/80 text-xs shadow-2xs">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-surface-container rounded-md-2xl border border-outline-variant text-xs shadow-2xs">
             <button
               id="filter-all-btn"
               onClick={() => {
                 setStatusFilter("todos");
                 setCurrentPage(1);
               }}
-              className={`px-3.5 py-1.5 rounded-full font-semibold transition-all cursor-pointer md-state-layer ${
+              className={`min-h-[36px] px-3.5 py-1.5 rounded-full font-semibold transition-all cursor-pointer md-state-layer ${
                 statusFilter === "todos"
-                  ? "bg-teal-700 dark:bg-teal-500 text-white dark:text-slate-950 shadow-xs"
-                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
+                  ? "bg-primary text-on-primary shadow-xs"
+                  : "text-on-surface-variant hover:text-on-surface"
               }`}
             >
               Todos
@@ -329,10 +409,10 @@ export function ClientTableView() {
                 setStatusFilter("Ativo");
                 setCurrentPage(1);
               }}
-              className={`px-3.5 py-1.5 rounded-full font-semibold transition-all cursor-pointer md-state-layer ${
+              className={`min-h-[36px] px-3.5 py-1.5 rounded-full font-semibold transition-all cursor-pointer md-state-layer ${
                 statusFilter === "Ativo"
-                  ? "bg-teal-700 dark:bg-teal-500 text-white dark:text-slate-950 shadow-xs"
-                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
+                  ? "bg-primary text-on-primary shadow-xs"
+                  : "text-on-surface-variant hover:text-on-surface"
               }`}
             >
               Ativos
@@ -343,13 +423,33 @@ export function ClientTableView() {
                 setStatusFilter("Inativo");
                 setCurrentPage(1);
               }}
-              className={`px-3.5 py-1.5 rounded-full font-semibold transition-all cursor-pointer md-state-layer ${
+              className={`min-h-[36px] px-3.5 py-1.5 rounded-full font-semibold transition-all cursor-pointer md-state-layer ${
                 statusFilter === "Inativo"
-                  ? "bg-teal-700 dark:bg-teal-500 text-white dark:text-slate-950 shadow-xs"
-                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
+                  ? "bg-primary text-on-primary shadow-xs"
+                  : "text-on-surface-variant hover:text-on-surface"
               }`}
             >
               Inativos
+            </button>
+            <button
+              id="filter-incomplete-btn"
+              onClick={() => {
+                setStatusFilter("incompletos");
+                setCurrentPage(1);
+              }}
+              className={`min-h-[36px] px-3.5 py-1.5 rounded-full font-semibold flex items-center gap-1.5 transition-all cursor-pointer md-state-layer ${
+                statusFilter === "incompletos"
+                  ? "bg-warning-container text-on-warning-container border border-warning/40 shadow-xs"
+                  : "text-on-surface-variant hover:text-on-surface"
+              }`}
+            >
+              <Clock className="w-3.5 h-3.5 shrink-0" />
+              <span>Cadastro Incompleto</span>
+              {totalPendingCount > 0 && (
+                <span className="inline-flex items-center justify-center min-w-[20px] h-5 px-1.5 rounded-full text-[11px] font-bold bg-warning text-on-warning">
+                  {totalPendingCount}
+                </span>
+              )}
             </button>
             <button
               id="filter-trash-btn"
@@ -357,10 +457,10 @@ export function ClientTableView() {
                 setStatusFilter("excluidos");
                 setCurrentPage(1);
               }}
-              className={`px-3.5 py-1.5 rounded-full font-semibold flex items-center gap-1.5 transition-all cursor-pointer md-state-layer ${
+              className={`min-h-[36px] px-3.5 py-1.5 rounded-full font-semibold flex items-center gap-1.5 transition-all cursor-pointer md-state-layer ${
                 statusFilter === "excluidos"
-                  ? "bg-rose-600 dark:bg-rose-500 text-white dark:text-slate-950 shadow-xs"
-                  : "text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100"
+                  ? "bg-error text-on-error shadow-xs"
+                  : "text-on-surface-variant hover:text-on-surface"
               }`}
             >
               <Archive className="w-3.5 h-3.5" />
@@ -372,23 +472,71 @@ export function ClientTableView() {
             id="refresh-client-list-btn"
             onClick={() => loadClients({ forceRefresh: true })}
             disabled={isPending}
-            className="p-2.5 rounded-full border border-slate-200 dark:border-slate-800 hover:bg-slate-100 dark:hover:bg-slate-800 text-slate-600 dark:text-slate-400 transition-colors cursor-pointer md-state-layer"
+            className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center p-2.5 rounded-full border border-outline-variant hover:bg-surface-container text-on-surface-variant transition-colors cursor-pointer md-state-layer"
             title="Atualizar lista"
           >
-            <RefreshCw className={`w-4 h-4 ${isPending ? "animate-spin text-teal-600" : ""}`} />
+            <RefreshCw className={`w-4 h-4 ${isPending ? "animate-spin text-primary" : ""}`} />
           </button>
 
           {/* Botão Novo Cadastro MD4 */}
           <button
             id="open-new-client-btn"
             onClick={handleOpenCreate}
-            className="flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-white dark:text-slate-950 bg-teal-700 dark:bg-teal-500 hover:bg-teal-800 dark:hover:bg-teal-400 rounded-full shadow-xs hover:shadow transition-all cursor-pointer md-state-layer"
+            className="min-h-[44px] flex items-center gap-2 px-5 py-2.5 text-xs font-bold text-on-primary bg-primary hover:opacity-90 rounded-full shadow-xs hover:shadow transition-all cursor-pointer md-state-layer"
           >
             <Plus className="w-4 h-4" />
             <span>Cadastrar Paciente</span>
           </button>
         </div>
       </div>
+
+      {/* Alerta de contas registradas sem ficha em public.pacientes (exibido na aba Cadastro Incompleto) */}
+      {statusFilter === "incompletos" && pendingAccounts.length > 0 && (
+        <div
+          id="pending-accounts-alert-card"
+          className="bg-warning-container/40 border border-outline-variant rounded-md-2xl p-4 sm:p-5 space-y-3 shadow-2xs"
+        >
+          <div className="flex items-start gap-3">
+            <div className="p-2 rounded-md-lg bg-warning-container text-on-warning-container shrink-0">
+              <AlertCircle className="w-4 h-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <h4 className="text-xs sm:text-sm font-bold text-on-surface">
+                Contas de pacientes sem ficha cadastral ({pendingAccounts.length})
+              </h4>
+              <p className="text-xs text-on-surface-variant mt-0.5 leading-relaxed">
+                As contas abaixo já existem no sistema, mas ainda não possuem registro em pacientes. Clique em &ldquo;Criar Ficha&rdquo; para iniciar o cadastro com nome e e-mail pré-preenchidos.
+              </p>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+            {pendingAccounts.map((account) => (
+              <div
+                key={account.id}
+                className="flex items-center justify-between gap-3 p-3 rounded-md-lg bg-surface-container-lowest border border-outline-variant"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-on-surface truncate">
+                    {account.nome}
+                  </p>
+                  <p className="text-[11px] text-on-surface-variant truncate">
+                    {account.email}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleOpenCreateFromPendingAccount(account)}
+                  className="min-h-[44px] inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-full text-xs font-semibold bg-primary text-on-primary hover:opacity-90 transition-all cursor-pointer shrink-0 whitespace-nowrap"
+                >
+                  <UserPlus className="w-3.5 h-3.5 shrink-0" />
+                  <span>Criar Ficha</span>
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Tabela de pacientes MD4 */}
       <div className="bg-white dark:bg-slate-900 rounded-3xl border border-outline shadow-xs overflow-hidden">
@@ -499,6 +647,8 @@ export function ClientTableView() {
                       <p className="text-xs text-on-surface-variant mt-1">
                         {statusFilter === "excluidos"
                           ? "A lixeira está vazia. Não há registros com exclusão lógica."
+                          : statusFilter === "incompletos"
+                          ? "Nenhum pré-cadastro pendente encontrado."
                           : searchTerm
                           ? `Nenhum resultado para "${searchTerm}". Tente outro termo de busca.`
                           : "Cadastre o primeiro paciente clicando no botão acima."}
@@ -516,17 +666,25 @@ export function ClientTableView() {
                 </tr>
               ) : (
                 paginatedData.data.map((client) => {
-                  const birthParts = client.data_nascimento ? client.data_nascimento.split("-") : [];
+                  const isPreRegistration = client.cadastro_completo === false;
+                  const cleanBirth = client.data_nascimento
+                    ? client.data_nascimento.split("T")[0]
+                    : "";
+                  const birthParts = cleanBirth ? cleanBirth.split("-") : [];
                   const birthFormatted =
                     birthParts.length === 3
                       ? `${birthParts[2]}/${birthParts[1]}/${birthParts[0]}`
-                      : client.data_nascimento;
+                      : "Não informado";
+                  const locationFormatted =
+                    client.cidade && client.estado
+                      ? `${client.cidade} / ${client.estado}`
+                      : client.cidade || client.estado || "Não informado";
 
                   return (
                     <tr
                       key={client.id}
                       id={`client-row-${client.id}`}
-                      className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40 transition-colors"
+                      className="hover:bg-surface-container/60 transition-colors"
                     >
                       {/* Nome e Avatar */}
                       <td className="py-3 px-4">
@@ -536,15 +694,22 @@ export function ClientTableView() {
                             avatarUrl={isAdmin ? null : client.avatar_url || client.foto_perfil}
                             sizeClassName="w-9 h-9"
                             textClassName="text-xs"
-                            fallbackClassName="bg-teal-500/10 text-teal-600 dark:text-teal-400"
-                            borderClassName="border-teal-500/20"
+                            fallbackClassName="bg-primary-container text-on-primary-container"
+                            borderClassName="border-outline-variant"
                           />
                           <div className="min-w-0">
-                            <span className="font-semibold text-slate-900 dark:text-slate-100 block truncate max-w-[200px]">
-                              {client.nome}
-                            </span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <span className="font-semibold text-on-surface block truncate max-w-[200px]">
+                                {client.nome}
+                              </span>
+                              {isPreRegistration && !client.deleted_at && (
+                                <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold bg-warning-container text-on-warning-container border border-warning/30 shrink-0">
+                                  Pré-cadastro
+                                </span>
+                              )}
+                            </div>
                             {client.profissao && (
-                              <span className="text-[11px] text-slate-400 block truncate max-w-[200px]">
+                              <span className="text-[11px] text-on-surface-variant block truncate max-w-[200px]">
                                 {client.profissao}
                               </span>
                             )}
@@ -554,65 +719,91 @@ export function ClientTableView() {
 
                       {/* Data de Nascimento & Idade Calculada */}
                       <td className="py-3 px-4 whitespace-nowrap">
-                        <span className="text-xs text-slate-700 dark:text-slate-300 block">
+                        <span className="text-xs text-on-surface block">
                           {birthFormatted}
                         </span>
-                        <span className="inline-flex items-center gap-1 text-[11px] font-bold text-teal-700 dark:text-teal-400 bg-teal-50 dark:bg-teal-950/60 px-1.5 py-0.2 rounded border border-teal-200/60 dark:border-teal-800/60 mt-0.5">
-                          {client.idade} anos
-                        </span>
+                        {client.idade !== null && client.idade !== undefined ? (
+                          <span className="inline-flex items-center gap-1 text-[11px] font-bold text-on-primary-container bg-primary-container px-1.5 py-0.5 rounded border border-primary/20 mt-0.5">
+                            {client.idade} anos
+                          </span>
+                        ) : (
+                          <span className="text-[11px] text-on-surface-variant block mt-0.5">
+                            —
+                          </span>
+                        )}
                       </td>
 
                       {/* CPF / Sexo */}
                       <td className="py-3 px-4 whitespace-nowrap">
-                        <span className="text-xs font-mono text-slate-800 dark:text-slate-200 block">
-                          {client.cpf}
+                        <span className="text-xs font-mono text-on-surface block">
+                          {client.cpf || "Não informado"}
                         </span>
-                        <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                          {client.sexo}
+                        <span className="text-[11px] text-on-surface-variant">
+                          {client.sexo || "—"}
                         </span>
                       </td>
 
                       {/* Contato */}
                       <td className="hidden lg:table-cell py-3 px-4">
-                        <span className="text-xs text-slate-700 dark:text-slate-300 block">
-                          {client.telefone}
+                        <span className="text-xs text-on-surface block">
+                          {client.telefone || "Não informado"}
                         </span>
-                        <span className="text-[11px] text-slate-400 block truncate max-w-[180px]">
+                        <span className="text-[11px] text-on-surface-variant block truncate max-w-[180px]">
                           {client.email}
                         </span>
                       </td>
 
                       {/* Localização */}
                       <td className="hidden lg:table-cell py-3 px-4 whitespace-nowrap">
-                        <span className="text-xs text-slate-700 dark:text-slate-300">
-                          {client.cidade} / {client.estado}
+                        <span className="text-xs text-on-surface">
+                          {locationFormatted}
                         </span>
                       </td>
 
                       {/* Status */}
                       <td className="py-3 px-4 whitespace-nowrap">
-                        {client.deleted_at ? (
-                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-error-container text-on-error-container border border-error/30 shadow-2xs">
-                            Excluído (Soft)
-                          </span>
-                        ) : client.status === "Ativo" ? (
-                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-success-container text-on-success-container border border-success/30 shadow-2xs">
-                            Ativo
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 dark:bg-slate-800/80 dark:text-slate-300 border border-slate-200 dark:border-slate-700 shadow-2xs">
-                            Inativo
-                          </span>
-                        )}
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {client.deleted_at ? (
+                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-error-container text-on-error-container border border-error/30 shadow-2xs">
+                              Excluído (Soft)
+                            </span>
+                          ) : client.status === "Ativo" ? (
+                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-success-container text-on-success-container border border-success/30 shadow-2xs">
+                              Ativo
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-surface-container-high text-on-surface-variant border border-outline-variant shadow-2xs">
+                              Inativo
+                            </span>
+                          )}
+                          {isPreRegistration && !client.deleted_at && (
+                            <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-warning-container text-on-warning-container border border-warning/30 shadow-2xs">
+                              Pré-cadastro
+                            </span>
+                          )}
+                        </div>
                       </td>
 
                       {/* Ações */}
                       <td className="py-3 px-4 text-right whitespace-nowrap">
                         <div className="flex items-center justify-end gap-1">
+                          {isPreRegistration && !client.deleted_at && (
+                            <button
+                              id={`complete-client-${client.id}`}
+                              type="button"
+                              onClick={() => handleOpenEdit(client)}
+                              className="min-h-[36px] inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold bg-warning-container text-on-warning-container border border-warning/30 hover:opacity-90 transition-all cursor-pointer shrink-0 whitespace-nowrap"
+                              title="Completar ficha cadastral do pré-cadastro"
+                            >
+                              <ClipboardCheck className="w-3.5 h-3.5 shrink-0" />
+                              <span>Completar Ficha</span>
+                            </button>
+                          )}
+
                           <button
                             id={`view-details-${client.id}`}
                             onClick={() => handleOpenDetails(client)}
-                            className="p-2 rounded-full text-slate-500 hover:text-teal-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors md-state-layer cursor-pointer"
+                            className="p-2 rounded-full text-on-surface-variant hover:text-primary hover:bg-surface-container transition-colors md-state-layer cursor-pointer"
                             title="Visualizar Prontuário, Histórico Clínico & Evoluções"
                           >
                             <Eye className="w-4 h-4" />
@@ -626,15 +817,15 @@ export function ClientTableView() {
                                   setPatientToSchedule(client);
                                   setIsScheduleModalOpen(true);
                                 }}
-                                className="p-2 rounded-full text-slate-500 hover:text-teal-600 hover:bg-teal-50 dark:hover:bg-teal-950/40 transition-colors md-state-layer cursor-pointer"
+                                className="p-2 rounded-full text-primary hover:bg-primary-container/50 transition-colors md-state-layer cursor-pointer"
                                 title="Agendar Consulta no Google Agenda"
                               >
-                                <Calendar className="w-4 h-4 text-teal-600 dark:text-teal-400" />
+                                <Calendar className="w-4 h-4" />
                               </button>
                               <button
                                 id={`edit-client-${client.id}`}
                                 onClick={() => handleOpenEdit(client)}
-                                className="p-2 rounded-full text-slate-500 hover:text-sky-600 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors md-state-layer cursor-pointer"
+                                className="p-2 rounded-full text-on-surface-variant hover:text-secondary hover:bg-surface-container transition-colors md-state-layer cursor-pointer"
                                 title="Editar dados"
                               >
                                 <Edit2 className="w-4 h-4" />
@@ -642,7 +833,7 @@ export function ClientTableView() {
                               <button
                                 id={`delete-client-${client.id}`}
                                 onClick={() => handleOpenSoftDelete(client)}
-                                className="p-2 rounded-full text-slate-500 hover:text-warning hover:bg-warning-container transition-colors md-state-layer cursor-pointer"
+                                className="p-2 rounded-full text-on-surface-variant hover:text-warning hover:bg-warning-container transition-colors md-state-layer cursor-pointer"
                                 title="Excluir logicamente (Soft Delete)"
                               >
                                 <Trash2 className="w-4 h-4" />
@@ -653,7 +844,7 @@ export function ClientTableView() {
                               <button
                                 id={`restore-client-${client.id}`}
                                 onClick={() => handleRestore(client)}
-                                className="p-2 rounded-full text-slate-500 hover:text-success hover:bg-success-container transition-colors md-state-layer cursor-pointer"
+                                className="p-2 rounded-full text-on-surface-variant hover:text-success hover:bg-success-container transition-colors md-state-layer cursor-pointer"
                                 title="Restaurar paciente para a lista ativa"
                               >
                                 <RotateCcw className="w-4 h-4" />
@@ -661,7 +852,7 @@ export function ClientTableView() {
                               <button
                                 id={`permanent-delete-${client.id}`}
                                 onClick={() => handleOpenPermanentDelete(client)}
-                                className="p-2 rounded-full text-slate-500 hover:text-error hover:bg-error-container transition-colors md-state-layer cursor-pointer"
+                                className="p-2 rounded-full text-on-surface-variant hover:text-error hover:bg-error-container transition-colors md-state-layer cursor-pointer"
                                 title="Excluir permanentemente do banco"
                               >
                                 <Trash2 className="w-4 h-4 text-error" />
@@ -734,9 +925,16 @@ export function ClientTableView() {
       {/* Modais de Ação */}
       <ClientFormModal
         isOpen={isFormModalOpen}
-        onClose={() => setIsFormModalOpen(false)}
-        onSuccess={() => loadClients({ forceRefresh: true })}
+        onClose={() => {
+          setIsFormModalOpen(false);
+          setPrefillForCreate(null);
+        }}
+        onSuccess={() => {
+          setPrefillForCreate(null);
+          loadClients({ forceRefresh: true });
+        }}
         clientToEdit={clientToEdit}
+        initialPrefill={prefillForCreate}
       />
 
       <ClientDetailsModal

@@ -10,40 +10,64 @@ import { useAuth } from "@/components/auth/auth-context";
 import { validateFileSize } from "@/lib/validations/file-upload";
 import type { Client } from "@/types/client";
 
+interface ClientPrefill {
+  nome?: string;
+  email?: string;
+}
+
 interface ClientFormModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSuccess: () => void;
   clientToEdit?: Client | null;
+  initialPrefill?: ClientPrefill | null;
 }
 
 interface ClientFormContentProps {
   onClose: () => void;
   onSuccess: () => void;
   clientToEdit?: Client | null;
+  initialPrefill?: ClientPrefill | null;
 }
 
-function ClientFormContent({ onClose, onSuccess, clientToEdit }: ClientFormContentProps) {
+function normalizeDateForInput(rawDate?: string | null): string {
+  if (!rawDate) return "";
+  return rawDate.split("T")[0] || "";
+}
+
+function ClientFormContent({ onClose, onSuccess, clientToEdit, initialPrefill }: ClientFormContentProps) {
   const { toast } = useToast();
   const { user } = useAuth();
   const isAdmin = user?.role === "administrador";
   const [isPending, startTransition] = useTransition();
 
-  // Estados inicializados a partir das props (resetados automaticamente via key)
-  const [nome, setNome] = useState(clientToEdit?.nome ?? "");
-  const [dataNascimento, setDataNascimento] = useState(clientToEdit?.data_nascimento ?? "");
-  const [email, setEmail] = useState(clientToEdit?.email ?? "");
-  const [sexo, setSexo] = useState<"Masculino" | "Feminino" | "Outros">(clientToEdit?.sexo ?? "Feminino");
-  const [telefone, setTelefone] = useState(clientToEdit?.telefone ?? "");
-  const [cpf, setCpf] = useState(clientToEdit?.cpf ?? "");
-  const [cep, setCep] = useState(clientToEdit?.cep ?? "");
+  const isPreRegistration = Boolean(clientToEdit && clientToEdit.cadastro_completo === false);
+
+  // Estados inicializados a partir das props (seguro contra null/undefined em pré-cadastros)
+  const [nome, setNome] = useState(clientToEdit?.nome ?? initialPrefill?.nome ?? "");
+  const [dataNascimento, setDataNascimento] = useState(
+    normalizeDateForInput(clientToEdit?.data_nascimento)
+  );
+  const [email, setEmail] = useState(clientToEdit?.email ?? initialPrefill?.email ?? "");
+  const [sexo, setSexo] = useState<"Masculino" | "Feminino" | "Outros">(
+    clientToEdit?.sexo ?? "Feminino"
+  );
+  const [telefone, setTelefone] = useState(
+    clientToEdit?.telefone ? formatPhone(clientToEdit.telefone) : ""
+  );
+  const [cpf, setCpf] = useState(clientToEdit?.cpf ? formatCPF(clientToEdit.cpf) : "");
+  const [cep, setCep] = useState(clientToEdit?.cep ? formatCEP(clientToEdit.cep) : "");
   const [isSearchingCep, setIsSearchingCep] = useState(false);
   const [cepFeedback, setCepFeedback] = useState<{ type: "success" | "error" | "info"; message: string } | null>(null);
   const [logradouro, setLogradouro] = useState(clientToEdit?.logradouro ?? "");
   const [numero, setNumero] = useState(clientToEdit?.numero ?? "");
   const [complemento, setComplemento] = useState(clientToEdit?.complemento ?? "");
-  const [estado, setEstado] = useState(clientToEdit?.estado ?? "BA");
-  const [cidade, setCidade] = useState(clientToEdit?.cidade ?? "Salvador");
+  const [estado, setEstado] = useState(
+    clientToEdit ? (clientToEdit.estado ?? "") : "BA"
+  );
+  const [cidade, setCidade] = useState(
+    clientToEdit ? (clientToEdit.cidade ?? "") : "Salvador"
+  );
   const [profissao, setProfissao] = useState(clientToEdit?.profissao ?? "");
   const [status, setStatus] = useState<"Ativo" | "Inativo">(clientToEdit?.status ?? "Ativo");
   const [observacoes, setObservacoes] = useState(clientToEdit?.observacoes ?? "");
@@ -83,12 +107,16 @@ function ClientFormContent({ onClose, onSuccess, clientToEdit }: ClientFormConte
   const idade = dataNascimento ? calculateAge(dataNascimento) : null;
 
   // Cidades dinâmicas pelo estado selecionado
-  const availableCities = CITIES_BY_STATE[estado] || ["Outra"];
-  const isPredefinedCity = availableCities.includes(cidade) && cidade !== "Outra";
+  const availableCities = estado ? (CITIES_BY_STATE[estado] || ["Outra"]) : [];
+  const isPredefinedCity = Boolean(cidade) && availableCities.includes(cidade) && cidade !== "Outra";
 
   // Atualiza cidade ao trocar estado
   const handleEstadoChange = (newEstado: string) => {
     setEstado(newEstado);
+    if (!newEstado) {
+      setCidade("");
+      return;
+    }
     const cities = CITIES_BY_STATE[newEstado] || ["Outra"];
     if (newEstado === "BA") {
       setCidade("Salvador");
@@ -406,9 +434,20 @@ function ClientFormContent({ onClose, onSuccess, clientToEdit }: ClientFormConte
           <div className="p-2.5 rounded-2xl bg-teal-500/10 text-teal-700 dark:text-teal-400 shrink-0 flex items-center justify-center">
             <UserCheck className="w-5 h-5" />
           </div>
-          <h3 className="font-semibold text-slate-900 dark:text-slate-100 text-base sm:text-lg leading-tight">
-            {clientToEdit ? "Editar Dados do Paciente" : "Novo Cadastro de Paciente"}
-          </h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-semibold text-on-surface text-base sm:text-lg leading-tight">
+              {isPreRegistration
+                ? "Completar Pré-cadastro do Paciente"
+                : clientToEdit
+                ? "Editar Dados do Paciente"
+                : "Novo Cadastro de Paciente"}
+            </h3>
+            {isPreRegistration && (
+              <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-warning-container text-on-warning-container border border-warning/30">
+                Pré-cadastro
+              </span>
+            )}
+          </div>
         </div>
         <button
           id="close-client-form-modal"
@@ -830,51 +869,66 @@ function ClientFormContent({ onClose, onSuccess, clientToEdit }: ClientFormConte
 
             {/* Estado (Combobox) */}
             <div className="md:col-span-6">
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              <label className="block text-xs font-semibold text-on-surface mb-1">
                 Estado (UF) *
               </label>
               <select
                 id="client-form-estado"
+                required
                 value={estado}
                 onChange={(e) => handleEstadoChange(e.target.value)}
-                className="w-full px-3 py-2 text-sm rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                className={`w-full min-h-[44px] px-3 py-2 text-sm rounded-md-md border bg-surface-container-lowest text-on-surface focus:outline-none focus:ring-2 ${
+                  fieldErrors.estado
+                    ? "border-error focus:ring-error/20"
+                    : "border-outline-variant focus:ring-primary/20 focus:border-primary"
+                }`}
               >
+                <option value="">Selecione o estado (UF)</option>
                 {BRAZILIAN_STATES.map((st) => (
                   <option key={st.uf} value={st.uf}>
                     {st.uf} — {st.name}
                   </option>
                 ))}
               </select>
+              {fieldErrors.estado && (
+                <p className="text-xs text-error mt-1 flex items-center gap-1">
+                  <AlertCircle className="w-3 h-3" /> {fieldErrors.estado}
+                </p>
+              )}
             </div>
 
             {/* Cidade (Combobox Associado ao Estado) */}
             <div className="md:col-span-6">
-              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">
+              <label className="block text-xs font-semibold text-on-surface mb-1">
                 Cidade (Associada à seleção da UF) *
               </label>
               <select
                 id="client-form-cidade"
-                value={isPredefinedCity ? cidade : "Outra"}
+                disabled={!estado}
+                value={!estado ? "" : isPredefinedCity ? cidade : cidade ? "Outra" : ""}
                 onChange={(e) => {
                   const val = e.target.value;
                   if (val === "Outra") {
-                    setCidade("");
+                    setCidade("Outra");
                   } else {
                     setCidade(val);
                   }
                 }}
-                className={`w-full px-3 py-2 text-sm rounded-lg border bg-white dark:bg-slate-800 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 cursor-pointer ${
+                className={`w-full min-h-[44px] px-3 py-2 text-sm rounded-md-md border bg-surface-container-lowest text-on-surface focus:outline-none focus:ring-2 cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
                   fieldErrors.cidade
                     ? "border-error focus:ring-error/20"
-                    : "border-slate-300 dark:border-slate-700 focus:ring-teal-500/20 focus:border-teal-500"
+                    : "border-outline-variant focus:ring-primary/20 focus:border-primary"
                 }`}
               >
+                <option value="">
+                  {estado ? "Selecione a cidade" : "Selecione o estado primeiro"}
+                </option>
                 {availableCities.map((cityName) => (
                   <option key={cityName} value={cityName}>
                     {cityName === "Outra" ? "Outra (especificar cidade)" : cityName}
                   </option>
                 ))}
-                {!isPredefinedCity && Boolean(cidade && cidade !== "Outra") && (
+                {Boolean(estado && cidade && !isPredefinedCity && cidade !== "Outra") && (
                   <option value="Outra">
                     {cidade} (Personalizada)
                   </option>
@@ -882,7 +936,7 @@ function ClientFormContent({ onClose, onSuccess, clientToEdit }: ClientFormConte
               </select>
 
               {/* Digitação manual quando 'Outra' ou cidade personalizada */}
-              {(!isPredefinedCity || cidade === "Outra") && (
+              {Boolean(estado && (cidade === "Outra" || (cidade && !isPredefinedCity))) && (
                 <div className="mt-2">
                   <input
                     id="client-form-cidade-custom"
@@ -891,9 +945,9 @@ function ClientFormContent({ onClose, onSuccess, clientToEdit }: ClientFormConte
                     placeholder="Digite o nome da sua cidade"
                     value={cidade === "Outra" ? "" : cidade}
                     onChange={(e) => setCidade(e.target.value)}
-                    className="w-full px-3 py-2 text-sm rounded-lg border border-teal-500/50 bg-teal-50/20 dark:bg-teal-950/20 text-slate-900 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-teal-500/20 focus:border-teal-500"
+                    className="w-full min-h-[44px] px-3 py-2 text-sm rounded-md-md border border-primary/50 bg-primary-container/20 text-on-surface focus:outline-none focus:ring-2 focus:ring-primary/20 focus:border-primary"
                   />
-                  <span className="text-[11px] text-slate-400 mt-1 block">
+                  <span className="text-[11px] text-on-surface-variant mt-1 block">
                     Preencha o nome do seu município caso não conste na lista acima.
                   </span>
                 </div>
@@ -1106,19 +1160,27 @@ export function ClientFormModal({
   onClose,
   onSuccess,
   clientToEdit,
+  initialPrefill,
 }: ClientFormModalProps) {
   if (!isOpen) return null;
+
+  const formKey = clientToEdit
+    ? clientToEdit.id
+    : initialPrefill?.email
+    ? `prefill-${initialPrefill.email}`
+    : "new";
 
   return (
     <div
       id="client-form-modal-backdrop"
-      className="fixed inset-0 z-50 flex items-end sm:items-center landscape:items-center justify-center p-0 sm:p-4 landscape:p-4 bg-slate-900/60 backdrop-blur-xs overflow-y-auto"
+      className="fixed inset-0 z-50 flex items-end sm:items-center landscape:items-center justify-center p-0 sm:p-4 landscape:p-4 bg-on-surface/50 backdrop-blur-xs overflow-y-auto"
     >
       <ClientFormContent
-        key={clientToEdit ? clientToEdit.id : "new"}
+        key={formKey}
         onClose={onClose}
         onSuccess={onSuccess}
         clientToEdit={clientToEdit}
+        initialPrefill={initialPrefill}
       />
     </div>
   );
