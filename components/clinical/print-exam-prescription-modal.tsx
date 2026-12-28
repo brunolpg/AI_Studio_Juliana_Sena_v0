@@ -321,7 +321,7 @@ export function PrintExamPrescriptionModal({
                   </h1>
                 </div>
                 <p className="text-xs text-on-surface-variant font-medium mt-0.5">
-                  Biomedicina Estética & Práticas Integrativas em Saúde
+                  Enfermeira Esteta
                 </p>
                 <p className="text-[11px] text-on-surface-variant">
                   Salvador - Bahia • Atendimento Personalizado
@@ -487,7 +487,7 @@ export function PrintExamPrescriptionModal({
 
           {/* Rodapé Institucional */}
           <div className="text-center text-[10px] text-on-surface-variant border-t border-outline-variant pt-3 print-avoid-break break-inside-avoid">
-            Dra. Juliana Sena • Biomedicina Estética & Práticas Integrativas • Salvador - BA • Documento emitido eletronicamente
+            Juliana Sena de Souza Vieira • Estética Avançada e Laserterapia • Salvador - BA • Telefone: (71) 98661-2878
           </div>
         </div>
       </div>

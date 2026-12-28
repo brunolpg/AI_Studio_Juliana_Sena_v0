@@ -207,7 +207,7 @@ export async function POST(
       <div style="font-family: 'Plus Jakarta Sans', Arial, -apple-system, BlinkMacSystemFont, sans-serif; max-width: 600px; margin: 0 auto; padding: 28px 24px; border: 1px solid #e2e8f0; border-radius: 20px; color: #1e293b; background-color: #ffffff;">
         <div style="margin-bottom: 20px; text-align: left;">
           <h2 style="color: #004d40; margin: 0 0 4px 0; font-size: 22px; font-weight: 800; letter-spacing: -0.5px;">Dra. Juliana Sena</h2>
-          <p style="font-size: 13px; color: #64748b; margin: 0; font-weight: 500;">Biomedicina Estética &amp; Práticas Integrativas em Saúde • COREN-BA 366.344</p>
+          <p style="font-size: 13px; color: #64748b; margin: 0; font-weight: 500;">Enfermeira Esteta • COREN-BA 366.344</p>
         </div>
 
         <hr style="border: none; border-top: 1px solid #f1f5f9; margin: 18px 0;" />
@@ -252,7 +252,7 @@ export async function POST(
         <p style="font-size: 12px; color: #94a3b8; line-height: 1.5; margin: 0;">
           Atenciosamente,<br />
           <strong style="color: #475569;">Dra. Juliana Sena</strong><br />
-          Biomedicina Estética &amp; Práticas Integrativas em Saúde • Salvador - BA
+          Estética Avançada e Laserterapia • Salvador - BA • Telefone: (71) 98661-2878
         </p>
       </div>
     `;

@@ -12,10 +12,10 @@ export interface ExamPrescriptionPatientInfo {
 
 const CLINIC_INFO = {
   profissional: "Dra. Juliana Sena",
-  subtitulo: "Biomedicina Estética & Práticas Integrativas em Saúde",
+  subtitulo: "Enfermeira Esteta",
   local: "Salvador - Bahia • Atendimento Personalizado",
   rodape:
-    "Dra. Juliana Sena • Biomedicina Estética & Práticas Integrativas em Saúde • Salvador - BA • Telefone: (71) 98661-2878 • COREN-BA 366.344",
+    "Juliana Sena de Souza Vieira • Estética Avançada e Laserterapia • Salvador - BA • Telefone: (71) 98661-2878",
 } as const;
 
 const PAGE_W = 595.28;
