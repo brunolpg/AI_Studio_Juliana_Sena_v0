@@ -11,9 +11,9 @@ export interface ExamPrescriptionPatientInfo {
 }
 
 const CLINIC_INFO = {
-  profissional: "Dra. Juliana Sena",
+  profissional: "Juliana Sena de Souza Vieira",
   subtitulo: "Enfermeira Esteta",
-  local: "Salvador - Bahia • Atendimento Personalizado",
+  registro: "COREN-BA 366.344",
   rodape:
     "Juliana Sena de Souza Vieira • Estética Avançada e Laserterapia • Salvador - BA • Telefone: (71) 98661-2878",
 } as const;
@@ -33,6 +33,7 @@ const C = {
   primaryBorderSoft: rgb(0.698, 0.875, 0.859), // primary/30 blended
   primaryHeaderLine: rgb(0.812, 0.918, 0.906), // primary/20 blended
   ink: rgb(0.059, 0.09, 0.165), // #0f172a (on-surface)
+  slate800: rgb(0.118, 0.161, 0.231), // #1e293b (slate-800)
   text: rgb(0.2, 0.255, 0.333), // #334155
   muted: rgb(0.278, 0.333, 0.412), // #475569 (on-surface-variant)
   faint: rgb(0.58, 0.639, 0.722), // #94a3b8
@@ -353,8 +354,6 @@ export async function buildExamPrescriptionPdf(
     prescricao.paciente?.nome?.trim() ||
     "Paciente";
   const patientCpf = paciente?.cpf ?? prescricao.paciente?.cpf;
-  const patientAge = paciente?.idade;
-  const statusLabel = prescricao.status || paciente?.status || "Ativo";
   const isAtivo = prescricao.status === "Ativo";
   const emissionDateBR = formatDateBR(prescricao.data);
 
@@ -439,154 +438,133 @@ export async function buildExamPrescriptionPdf(
   };
 
   // ============================================================================
-  // 1. CABEÇALHO INSTITUCIONAL (1:1 com print-exam-prescription-modal.tsx)
+  // 1. CABEÇALHO INSTITUCIONAL (espelhado 1:1 com lib/prescricoes/pdf.ts)
   // ============================================================================
   const headerTopY = y;
-  let leftTextX = MARGIN;
+  const headerBlockH = 46;
+  let textStartX = MARGIN;
 
   if (embeddedLogo) {
-    const logoH = 42;
-    const scale = logoH / embeddedLogo.height;
-    const logoW = embeddedLogo.width * scale;
+    const targetHeight = 46;
+    const scale = targetHeight / embeddedLogo.height;
+    const targetWidth = embeddedLogo.width * scale;
     page.drawImage(embeddedLogo, {
       x: MARGIN,
-      y: headerTopY - logoH,
-      width: logoW,
-      height: logoH,
+      y: headerTopY - targetHeight,
+      width: targetWidth,
+      height: targetHeight,
     });
-    leftTextX = MARGIN + logoW + 12;
+    textStartX = MARGIN + targetWidth + 14;
   }
 
-  // Lado direito: Badge dinâmico com prescricao.titulo + Emissão
-  const badgeLabel = (prescricao.titulo?.trim() || "Prescrição de Exames").toUpperCase();
-  const badgeFontSize = 7.4;
-  const badgeMaxInnerW = 190;
-  const badgeLines = wrapText(badgeLabel, bold, badgeFontSize, badgeMaxInnerW);
-  const badgeLongestLineW = Math.max(
-    ...badgeLines.map((ln) => bold.widthOfTextAtSize(sanitizeText(bold, ln), badgeFontSize)),
-    70
-  );
-  const badgeW = Math.min(badgeMaxInnerW + 18, badgeLongestLineW + 18);
-  const badgeH = Math.max(18, badgeLines.length * 10 + 8);
-  const badgeX = PAGE_W - MARGIN - badgeW;
-  const badgeY = headerTopY - badgeH - 2;
-
-  const leftColMaxW = Math.max(140, badgeX - leftTextX - 12);
-  const subtitleLines = wrapText(CLINIC_INFO.subtitulo, regular, 8.2, leftColMaxW);
-  const localLines = wrapText(CLINIC_INFO.local, regular, 7.8, leftColMaxW);
-
-  drawText(CLINIC_INFO.profissional, leftTextX, headerTopY - 14, {
+  // Coluna esquerda: Título (slate-800), Nome (slate-900), Especialidade (C.muted)
+  drawText("SOLICITAÇÃO DE EXAMES LABORATORIAIS", textStartX, headerTopY - 12, {
     font: bold,
-    size: 15,
-    color: C.primary,
+    size: 8.5,
+    color: C.slate800,
   });
-  const afterSubY =
-    headerTopY - 19 - drawLines(subtitleLines, leftTextX, headerTopY - 19, {
-      font: regular,
-      size: 8.2,
-      color: C.muted,
-      leading: 11,
-    });
-  const afterLocalY =
-    afterSubY -
-    drawLines(localLines, leftTextX, afterSubY - 1, {
-      font: regular,
-      size: 7.8,
-      color: C.muted,
-      leading: 10.5,
-    });
-
-  drawRoundedRectangle(page, {
-    x: badgeX,
-    y: badgeY,
-    width: badgeW,
-    height: badgeH,
-    borderRadius: Math.min(9, badgeH / 2),
-    color: C.primaryContainer,
-    borderColor: C.primaryBorderSoft,
-    borderWidth: 0.8,
-  });
-
-  drawLines(badgeLines, badgeX + 9, badgeY + badgeH - 4, {
+  drawText(CLINIC_INFO.profissional, textStartX, headerTopY - 27, {
     font: bold,
-    size: badgeFontSize,
-    color: C.onPrimaryContainer,
-    leading: 10,
-    align: "center",
-    width: badgeW - 18,
+    size: 12.5,
+    color: C.ink,
   });
-
-  const emissionBaselineY = badgeY - 12;
-  drawText(`Emissão: ${emissionDateBR}`, MARGIN, emissionBaselineY, {
+  drawText(CLINIC_INFO.subtitulo, textStartX, headerTopY - 40, {
     font: regular,
-    size: 8.2,
+    size: 9,
+    color: C.muted,
+  });
+
+  // Lado direito: COREN-BA 366.344 centralizado verticalmente no cabeçalho
+  drawText(CLINIC_INFO.registro, MARGIN, headerTopY - 26, {
+    font: regular,
+    size: 8.8,
     color: C.muted,
     align: "right",
     width: CONTENT_W,
   });
 
-  const leftBottomY = Math.min(headerTopY - 44, afterLocalY - 4);
-  const rightBottomY = emissionBaselineY - 6;
-  y = Math.min(leftBottomY, rightBottomY) - 6;
-
+  y = headerTopY - headerBlockH - 9;
   page.drawLine({
     start: { x: MARGIN, y },
     end: { x: PAGE_W - MARGIN, y },
-    thickness: 1.5,
-    color: C.primaryHeaderLine,
+    thickness: 1,
+    color: C.ink,
   });
-  y -= 16;
+  y -= 18;
 
   // ============================================================================
-  // 2. IDENTIFICAÇÃO DO PACIENTE (Card indivisível 1:1 com modal)
+  // 2. IDENTIFICAÇÃO DO PACIENTE (espelhado 1:1 com lib/prescricoes/pdf.ts)
   // ============================================================================
-  const col1W = CONTENT_W * 0.46 - 14;
-  const col3W = CONTENT_W * 0.28 - 14;
-  const nameLines = wrapText(patientName, bold, 10, col1W);
-  const ageText =
-    patientAge !== undefined && patientAge !== null && String(patientAge).trim() !== ""
-      ? `${patientAge} anos`
-      : "Não informada";
-  const ageStatusLines = wrapText(`${ageText} • ${statusLabel}`, regular, 9, col3W);
-  const maxPatientLines = Math.max(nameLines.length, ageStatusLines.length, 1);
-  const patientBoxH = 38 + maxPatientLines * 13;
+  const cpfColW = 130;
+  const cpfFormatted = formatCpf(patientCpf);
+  const patientNameMaxW = CONTENT_W - 28 - cpfColW - 14;
+  const patientNameLines = wrapText(patientName, bold, 11, patientNameMaxW);
+  const patientBoxH = 26 + patientNameLines.length * 14 + 8;
 
-  ensureGroup(patientBoxH + 14);
+  ensureGroup(patientBoxH + 16);
   drawRoundedRectangle(page, {
     x: MARGIN,
     y: y - patientBoxH,
     width: CONTENT_W,
     height: patientBoxH,
-    borderRadius: 8,
+    borderRadius: 10,
     color: C.panelLow,
     borderColor: C.line,
     borderWidth: 0.8,
   });
 
-  drawText("IDENTIFICAÇÃO DO PACIENTE", MARGIN + 12, y - 14, {
+  drawText("PACIENTE", MARGIN + 14, y - 15, {
     font: bold,
     size: 7.5,
-    color: C.primary,
+    color: C.muted,
   });
-
-  const col1X = MARGIN + 12;
-  const col2X = MARGIN + CONTENT_W * 0.46;
-  const col3X = MARGIN + CONTENT_W * 0.72;
-
-  drawText("Nome Completo:", col1X, y - 27, { font: regular, size: 7.5, color: C.muted });
-  drawLines(nameLines, col1X, y - 31, { font: bold, size: 10, color: C.ink, leading: 13 });
-
-  drawText("CPF:", col2X, y - 27, { font: regular, size: 7.5, color: C.muted });
-  drawText(formatCpf(patientCpf), col2X, y - 40, {
-    font: mono,
-    size: 9,
+  drawLines(patientNameLines, MARGIN + 14, y - 21, {
+    font: bold,
+    size: 11,
     color: C.ink,
+    leading: 14,
   });
 
-  drawText("Idade / Status:", col3X, y - 27, { font: regular, size: 7.5, color: C.muted });
-  drawLines(ageStatusLines, col3X, y - 31, { font: regular, size: 9, color: C.ink, leading: 13 });
+  drawText("CPF", MARGIN, y - 15, {
+    font: bold,
+    size: 7.5,
+    color: C.muted,
+    align: "right",
+    width: CONTENT_W - 14,
+  });
+  drawText(cpfFormatted, MARGIN, y - 32, {
+    font: bold,
+    size: 11,
+    color: C.ink,
+    align: "right",
+    width: CONTENT_W - 14,
+  });
 
-  y -= patientBoxH + 14;
+  y -= patientBoxH + 18;
+
+  // Título da Solicitação (esquerda) e Emissão (direita)
+  const requestTitle = prescricao.titulo?.trim() || "Solicitação de Exames Laboratoriais";
+  const emissionText = `Emissão: ${emissionDateBR}`;
+  const emissionW = regular.widthOfTextAtSize(sanitizeText(regular, emissionText), 8.5) + 14;
+  const requestTitleLines = wrapText(requestTitle, bold, 11.5, CONTENT_W - emissionW);
+  const requestTitleBlockH = requestTitleLines.length * 15 + 10;
+
+  ensureGroup(requestTitleBlockH);
+  drawLines(requestTitleLines, MARGIN, y, {
+    font: bold,
+    size: 11.5,
+    color: C.ink,
+    leading: 15,
+  });
+  drawText(emissionText, MARGIN, y - 11.5, {
+    font: regular,
+    size: 8.5,
+    color: C.muted,
+    align: "right",
+    width: CONTENT_W,
+  });
+
+  y -= requestTitleBlockH;
 
   // ============================================================================
   // 2.1 ALERTA DE PRESCRIÇÃO SUSPENSA (SE APLICÁVEL)
@@ -958,7 +936,7 @@ export async function buildExamPrescriptionPdf(
       )
     : [];
   const hashBoxH = hashLines.length > 0 ? hashLines.length * 10.5 + 12 : 0;
-  const sigBoxH = 66 + (hashBoxH > 0 ? hashBoxH + 10 : 0);
+  const sigBoxH = 78 + (hashBoxH > 0 ? hashBoxH + 10 : 0);
 
   ensureGroup(sigBoxH + 12);
   const sigTopY = y;
@@ -1020,6 +998,11 @@ export async function buildExamPrescriptionPdf(
     size: 9.5,
     color: C.ink,
   });
+  drawText(CLINIC_INFO.registro, sigCol1X, sigTopY - 63, {
+    font: regular,
+    size: 8,
+    color: C.muted,
+  });
 
   drawText("Assinado Digitalmente em:", sigCol2X, sigTopY - 38, {
     font: regular,
@@ -1033,7 +1016,7 @@ export async function buildExamPrescriptionPdf(
   });
 
   if (hashBoxH > 0) {
-    const hashBoxTopY = sigTopY - 62;
+    const hashBoxTopY = sigTopY - 74;
     drawRoundedRectangle(page, {
       x: MARGIN + 12,
       y: hashBoxTopY - hashBoxH,

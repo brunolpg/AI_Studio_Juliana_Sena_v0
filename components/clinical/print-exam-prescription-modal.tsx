@@ -6,7 +6,6 @@ import {
   Printer,
   FileText,
   ShieldCheck,
-  Calendar,
   Clock,
   FlaskConical,
   Edit2,
@@ -304,63 +303,70 @@ export function PrintExamPrescriptionModal({
           ref={printAreaRef}
           className="flex-1 overflow-y-auto p-6 sm:p-8 md:p-10 space-y-6 bg-surface-container-lowest text-on-surface print:p-8 print:overflow-visible print:bg-white"
         >
-          {/* Cabeçalho do Laudo Clínico */}
-          <div className="border-b-2 border-primary/20 pb-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 print-avoid-break break-inside-avoid">
-            <div className="flex items-center gap-3.5">
+          {/* Cabeçalho do Laudo Clínico (1:1 com print-prescription-modal.tsx) */}
+          <div className="flex items-center justify-between gap-4 border-b border-slate-900 pb-3 w-full print-avoid-break break-inside-avoid">
+            {/* Lado Esquerdo: Logo + Coluna com Título, Nome e Especialidade */}
+            <div className="flex items-center gap-4 min-w-0">
               <img
                 src="/logo-clinica.png"
                 alt="Logo Clínica"
-                className="h-14 w-auto object-contain shrink-0"
+                className="h-16 w-auto object-contain shrink-0"
                 referrerPolicy="no-referrer"
               />
-              <div>
-                <div className="flex items-center gap-2">
-                  <Sparkles className="w-5 h-5 text-primary" />
-                  <h1 className="text-xl sm:text-2xl font-bold tracking-tight text-primary">
-                    Dra. Juliana Sena
-                  </h1>
-                </div>
-                <p className="text-xs text-on-surface-variant font-medium mt-0.5">
+
+              <div className="flex flex-col justify-center min-w-0">
+                <span className="text-xs sm:text-sm font-bold tracking-wider text-slate-800 uppercase leading-tight mb-0.5">
+                  SOLICITAÇÃO DE EXAMES LABORATORIAIS
+                </span>
+                <span className="text-base font-bold text-slate-900 leading-tight">
+                  Juliana Sena de Souza Vieira
+                </span>
+                <span className="text-xs text-slate-500 font-medium leading-tight">
                   Enfermeira Esteta
-                </p>
-                <p className="text-[11px] text-on-surface-variant">
-                  Salvador - Bahia • Atendimento Personalizado
-                </p>
-              </div>
-            </div>
-
-            <div className="sm:text-right space-y-0.5">
-              <span className="inline-block px-3 py-1 rounded-md-full text-xs font-bold uppercase tracking-wider bg-primary-container text-on-primary-container border border-primary/30">
-                {prescricao.titulo || "Prescrição de Exames"}
-              </span>
-              <div className="flex sm:justify-end items-center gap-1.5 text-xs text-on-surface-variant pt-1">
-                <Calendar className="w-3.5 h-3.5 text-primary" />
-                <span>Emissão: {formatDateBR(prescricao.data)}</span>
-              </div>
-            </div>
-          </div>
-
-          {/* Dados do Paciente */}
-          <div className="p-4 rounded-md-xl border border-outline-variant bg-surface-container-low space-y-2 print-avoid-break break-inside-avoid">
-            <span className="text-[10px] font-bold uppercase tracking-wider text-primary block">
-              Identificação do Paciente
-            </span>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-              <div>
-                <span className="text-on-surface-variant block">Nome Completo:</span>
-                <strong className="text-on-surface text-sm">{patientName}</strong>
-              </div>
-              <div>
-                <span className="text-on-surface-variant block">CPF:</span>
-                <span className="text-on-surface font-mono">{formatCPF(patientCpf)}</span>
-              </div>
-              <div>
-                <span className="text-on-surface-variant block">Idade / Status:</span>
-                <span className="text-on-surface">
-                  {patientAge ? `${patientAge} anos` : "Não informada"} • {prescricao.status}
                 </span>
               </div>
             </div>
+
+            {/* Lado Direito: Registro Profissional */}
+            <div className="text-right shrink-0">
+              <span className="text-[10px] sm:text-xs font-medium text-slate-500 whitespace-nowrap">
+                COREN-BA 366.344
+              </span>
+            </div>
+          </div>
+
+          {/* Dados do Paciente (1:1 com print-prescription-modal.tsx) */}
+          <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-5 py-4 flex items-start justify-between gap-4 w-full print-avoid-break break-inside-avoid">
+            <div className="min-w-0">
+              <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block mb-1">
+                PACIENTE
+              </span>
+              <span className="text-base font-bold text-slate-900 break-words">
+                {patientName}
+              </span>
+            </div>
+            <div className="text-right shrink-0">
+              <span className="text-[11px] font-semibold text-slate-500 uppercase tracking-wider block mb-1">
+                CPF
+              </span>
+              <span className="text-base font-bold text-slate-900 whitespace-nowrap">
+                {formatCPF(patientCpf)}
+              </span>
+            </div>
+          </div>
+
+          {/* Título da Solicitação e Data de Emissão */}
+          <div className="flex items-baseline justify-between gap-4 print-avoid-break break-inside-avoid">
+            {prescricao.titulo?.trim() ? (
+              <h2 className="text-base font-black text-slate-900">
+                {prescricao.titulo.trim()}
+              </h2>
+            ) : (
+              <span />
+            )}
+            <span className="text-xs font-medium text-slate-500 whitespace-nowrap shrink-0">
+              Emissão: {formatDateBR(prescricao.data)}
+            </span>
           </div>
 
           {/* Alerta de Prescrição Suspensa se for o caso */}
@@ -462,7 +468,10 @@ export function PrintExamPrescriptionModal({
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
               <div>
                 <span className="text-on-surface-variant block text-[11px]">Profissional Responsável:</span>
-                <strong className="text-on-surface">{prescricao.profissional || "Dra. Juliana Sena"}</strong>
+                <strong className="text-on-surface block">{prescricao.profissional || "Dra. Juliana Sena"}</strong>
+                <span className="text-xs font-medium text-slate-500 mt-0.5 block">
+                  COREN-BA 366.344
+                </span>
               </div>
 
               <div>
