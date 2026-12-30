@@ -6,9 +6,13 @@ import { decryptGoogleToken, encryptGoogleToken } from "@/lib/security/token-cry
 export interface GoogleCalendarApiEvent {
   id: string;
   summary: string;
+  status?: string;
   start: { dateTime?: string; date?: string };
   end: { dateTime?: string; date?: string };
   htmlLink?: string;
+  extendedProperties?: {
+    private?: Record<string, string>;
+  };
   startTimeLocal?: string;
   endTimeLocal?: string;
 }
@@ -67,14 +71,30 @@ function formatToBrasiliaTime(dateTimeStr?: string, dateStr?: string, defaultTim
         timeZone: "America/Sao_Paulo",
         hour: "2-digit",
         minute: "2-digit",
-        hour12: false,
+        hourCycle: "h23",
       });
-      return formatter.format(date);
+      const formatted = formatter.format(date);
+      return formatted.startsWith("24:") ? `00:${formatted.slice(3)}` : formatted;
     } catch (e) {
       console.error("Error formatting date-time:", e);
     }
   }
   return defaultTime;
+}
+
+function formatToBrasiliaDate(dateTimeStr?: string): string | null {
+  if (!dateTimeStr) return null;
+  try {
+    const date = new Date(dateTimeStr);
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "America/Sao_Paulo",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(date);
+  } catch {
+    return null;
+  }
 }
 
 
@@ -263,19 +283,23 @@ export async function getGoogleCalendarAccessToken(): Promise<string | null> {
 }
 
 export async function listGoogleCalendarEventsForDate(
-  dateStr: string
-): Promise<{ events: GoogleCalendarApiEvent[]; isConfigured: boolean }> {
+  dateStr: string,
+  bypassCache = false
+): Promise<{ events: GoogleCalendarApiEvent[]; isConfigured: boolean; fetchOk?: boolean }> {
   const creds = getGoogleCalendarCredentials();
   const accessToken = await getGoogleCalendarAccessToken();
   const calendarId = creds.calendarId || "primary";
 
   if (!creds.isConfigured && !accessToken) {
-    return { events: [], isConfigured: false };
+    return { events: [], isConfigured: false, fetchOk: false };
   }
   try {
     const timeMin = `${dateStr}T00:00:00-03:00`;
     const timeMax = `${dateStr}T23:59:59-03:00`;
-    
+    const fetchCacheOptions: RequestInit & { next?: { revalidate: number } } = bypassCache
+      ? { cache: "no-store" }
+      : { next: { revalidate: 30 } };
+
     let res: Response;
 
     if (accessToken) {
@@ -286,14 +310,14 @@ export async function listGoogleCalendarEventsForDate(
       url.searchParams.set("timeMax", timeMax);
       url.searchParams.set("singleEvents", "true");
       url.searchParams.set("orderBy", "startTime");
-      
+
       res = await fetch(url.toString(), {
         method: "GET",
-        headers: { 
+        headers: {
           "Content-Type": "application/json",
           Authorization: `Bearer ${accessToken}`,
         },
-        next: { revalidate: 30 },
+        ...fetchCacheOptions,
       });
     } else {
       const url = new URL(
@@ -308,45 +332,276 @@ export async function listGoogleCalendarEventsForDate(
       res = await fetch(url.toString(), {
         method: "GET",
         headers: { "Content-Type": "application/json" },
-        next: { revalidate: 30 },
+        ...fetchCacheOptions,
       });
     }
 
     if (!res.ok) {
       const errorText = await res.text().catch(() => res.statusText);
       console.warn(`[Google Calendar] Falha na consulta de eventos (Status ${res.status}): ${errorText}`);
-      return { events: [], isConfigured: true };
+      return { events: [], isConfigured: true, fetchOk: false };
     }
     const data = await res.json();
     const items: GoogleCalendarApiEvent[] = data.items || [];
 
-    const processedEvents = items.map((evt) => {
-      let startTimeLocal = "00:00";
-      let endTimeLocal = "23:59";
+    const processedEvents = items
+      .filter((evt) => {
+        if (evt.status === "cancelled") return false;
+        // Evita vazamento de eventos dia-inteiro do dia seguinte devido à diferença UTC/-03:00
+        if (evt.start?.date && !evt.start?.dateTime) {
+          const startsOnOrBefore = evt.start.date <= dateStr;
+          const endsAfter = !evt.end?.date || evt.end.date > dateStr;
+          return startsOnOrBefore && endsAfter;
+        }
+        return true;
+      })
+      .map((evt) => {
+        let startTimeLocal = "00:00";
+        let endTimeLocal = "23:59";
 
-      if (evt.start?.dateTime) {
-        startTimeLocal = formatToBrasiliaTime(evt.start.dateTime, undefined, "00:00");
-      } else if (evt.start?.date) {
-        startTimeLocal = "00:00";
-      }
+        if (evt.start?.dateTime) {
+          const startDateSp = formatToBrasiliaDate(evt.start.dateTime);
+          startTimeLocal =
+            startDateSp && startDateSp < dateStr
+              ? "00:00"
+              : formatToBrasiliaTime(evt.start.dateTime, undefined, "00:00");
+        } else if (evt.start?.date) {
+          startTimeLocal = "00:00";
+        }
 
-      if (evt.end?.dateTime) {
-        endTimeLocal = formatToBrasiliaTime(evt.end.dateTime, undefined, "23:59");
-      } else if (evt.end?.date) {
-        endTimeLocal = "23:59";
-      }
+        if (evt.end?.dateTime) {
+          const endDateSp = formatToBrasiliaDate(evt.end.dateTime);
+          endTimeLocal =
+            endDateSp && endDateSp > dateStr
+              ? "23:59"
+              : formatToBrasiliaTime(evt.end.dateTime, undefined, "23:59");
+        } else if (evt.end?.date) {
+          endTimeLocal = "23:59";
+        }
 
-      return {
-        ...evt,
-        startTimeLocal,
-        endTimeLocal,
-      };
-    });
+        return {
+          ...evt,
+          startTimeLocal,
+          endTimeLocal,
+        };
+      })
+      .filter((evt) => {
+        // Ignora eventos que encerraram exatamente à meia-noite (00:00) do dia alvo vindos do dia anterior
+        if (evt.start?.dateTime && evt.end?.dateTime) {
+          const startDateSp = formatToBrasiliaDate(evt.start.dateTime);
+          const endDateSp = formatToBrasiliaDate(evt.end.dateTime);
+          if (startDateSp && startDateSp < dateStr && endDateSp === dateStr && evt.endTimeLocal === "00:00") {
+            return false;
+          }
+          if (startDateSp && startDateSp > dateStr) {
+            return false;
+          }
+          if (endDateSp && endDateSp < dateStr) {
+            return false;
+          }
+        }
+        return true;
+      });
 
-    return { events: processedEvents, isConfigured: true };
+    return { events: processedEvents, isConfigured: true, fetchOk: true };
   } catch (error) {
     console.error("[Google Calendar] Erro ao consultar eventos:", error);
-    return { events: [], isConfigured: true };
+    return { events: [], isConfigured: true, fetchOk: false };
+  }
+}
+
+export async function listGoogleCalendarEventsForRange(
+  startDateStr: string,
+  endDateStr: string,
+  bypassCache = false
+): Promise<{ events: GoogleCalendarApiEvent[]; isConfigured: boolean; fetchOk?: boolean }> {
+  const creds = getGoogleCalendarCredentials();
+  const accessToken = await getGoogleCalendarAccessToken();
+  const calendarId = creds.calendarId || "primary";
+
+  if (!creds.isConfigured && !accessToken) {
+    return { events: [], isConfigured: false, fetchOk: false };
+  }
+
+  try {
+    const timeMin = `${startDateStr}T00:00:00-03:00`;
+    const timeMax = `${endDateStr}T23:59:59-03:00`;
+    const fetchCacheOptions: RequestInit & { next?: { revalidate: number } } = bypassCache
+      ? { cache: "no-store" }
+      : { next: { revalidate: 30 } };
+
+    const allItems: GoogleCalendarApiEvent[] = [];
+    let pageToken: string | undefined;
+    let pageCount = 0;
+
+    do {
+      const targetCalendarId = accessToken ? calendarId : creds.calendarId;
+      const url = new URL(
+        `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(targetCalendarId)}/events`
+      );
+      if (!accessToken) {
+        url.searchParams.set("key", creds.apiKey);
+      }
+      url.searchParams.set("timeMin", timeMin);
+      url.searchParams.set("timeMax", timeMax);
+      url.searchParams.set("singleEvents", "true");
+      url.searchParams.set("orderBy", "startTime");
+      url.searchParams.set("maxResults", "2500");
+      if (pageToken) {
+        url.searchParams.set("pageToken", pageToken);
+      }
+
+      const res = await fetch(url.toString(), {
+        method: "GET",
+        headers: {
+          "Content-Type": "application/json",
+          ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+        },
+        ...fetchCacheOptions,
+      });
+
+      if (!res.ok) {
+        const errorText = await res.text().catch(() => res.statusText);
+        console.warn(`[Google Calendar] Falha na consulta em lote (Status ${res.status}): ${errorText}`);
+        return { events: [], isConfigured: true, fetchOk: false };
+      }
+
+      const data = await res.json();
+      const items: GoogleCalendarApiEvent[] = data.items || [];
+      allItems.push(...items);
+      pageToken = data.nextPageToken || undefined;
+      pageCount++;
+    } while (pageToken && pageCount < 5);
+
+    const processedEvents = allItems
+      .filter((evt) => evt.status !== "cancelled")
+      .map((evt) => {
+        const startTimeLocal = evt.start?.dateTime
+          ? formatToBrasiliaTime(evt.start.dateTime, undefined, "00:00")
+          : "00:00";
+        const endTimeLocal = evt.end?.dateTime
+          ? formatToBrasiliaTime(evt.end.dateTime, undefined, "23:59")
+          : "23:59";
+
+        return {
+          ...evt,
+          startTimeLocal,
+          endTimeLocal,
+        };
+      });
+
+    return { events: processedEvents, isConfigured: true, fetchOk: true };
+  } catch (error) {
+    console.error("[Google Calendar] Erro ao consultar eventos em lote:", error);
+    return { events: [], isConfigured: true, fetchOk: false };
+  }
+}
+
+export interface GoogleCalendarBlockEventInput {
+  date: string; // YYYY-MM-DD
+  startTime: string; // HH:MM
+  endTime: string; // HH:MM
+  motivo?: string | null;
+  isFullDay?: boolean;
+}
+
+export async function createGoogleCalendarBlockEvent(
+  input: GoogleCalendarBlockEventInput
+): Promise<GoogleCalendarEventResult> {
+  const creds = getGoogleCalendarCredentials();
+  const accessToken = await getGoogleCalendarAccessToken();
+  const calendarId = creds.calendarId || "primary";
+
+  if (!creds.isConfigured && !accessToken) {
+    return {
+      success: true,
+      eventId: null,
+      htmlLink: null,
+      synced: false,
+      isFallback: true,
+      message: "Bloqueio salvo localmente. Google Calendar não configurado.",
+    };
+  }
+
+  try {
+    const trimmedMotivo = input.motivo?.trim();
+    const summary = trimmedMotivo
+      ? `[Bloqueio] ${trimmedMotivo}`
+      : "[Bloqueio] Agenda Indisponível";
+    const description = trimmedMotivo
+      ? `Bloqueio de agenda registrado pela clínica.\nMotivo: ${trimmedMotivo}`
+      : "Bloqueio de agenda registrado pela clínica.";
+
+    const eventPayload = {
+      summary,
+      description,
+      start: {
+        dateTime: toIsoDateTime(input.date, input.startTime),
+        timeZone: "America/Sao_Paulo",
+      },
+      end: {
+        dateTime: toIsoDateTime(input.date, input.endTime),
+        timeZone: "America/Sao_Paulo",
+      },
+      extendedProperties: {
+        private: {
+          clinicaBlock: "true",
+          blockScope: input.isFullDay ? "day" : "slot",
+        },
+      },
+    };
+
+    const targetCalendarId = accessToken ? calendarId : creds.calendarId;
+    let url = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(
+      targetCalendarId
+    )}/events`;
+    if (!accessToken) {
+      url += `?key=${creds.apiKey}`;
+    }
+
+    const res = await fetch(url, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(accessToken ? { Authorization: `Bearer ${accessToken}` } : {}),
+      },
+      body: JSON.stringify(eventPayload),
+    });
+
+    if (res.ok) {
+      const data = await res.json();
+      if (data && data.id) {
+        return {
+          success: true,
+          eventId: data.id,
+          htmlLink: data.htmlLink || null,
+          synced: true,
+          isFallback: false,
+          message: "Bloqueio sincronizado com sucesso no Google Calendar.",
+        };
+      }
+    }
+
+    const errorDetails = await res.text().catch(() => res.statusText);
+    console.error(`[Google Calendar] Falha ao criar bloqueio (Status ${res.status}): ${errorDetails}`);
+    return {
+      success: false,
+      eventId: null,
+      htmlLink: null,
+      synced: false,
+      isFallback: true,
+      message: `Falha na API do Google Calendar (Status ${res.status}): ${errorDetails}`,
+    };
+  } catch (error) {
+    console.error("[Google Calendar] Exceção ao criar evento de bloqueio:", error);
+    return {
+      success: false,
+      eventId: null,
+      htmlLink: null,
+      synced: false,
+      isFallback: true,
+      message: `Erro ao criar bloqueio no Google Calendar: ${(error as Error).message}`,
+    };
   }
 }
 
@@ -462,16 +717,20 @@ export async function createGoogleCalendarEvent(
 
 export async function deleteGoogleCalendarEvent(eventId: string): Promise<boolean> {
   const creds = getGoogleCalendarCredentials();
-  if (!creds.isConfigured || !eventId || eventId.startsWith("cal_")) {
+  if (!eventId || eventId.startsWith("cal_")) {
+    return true;
+  }
+  const accessToken = await getGoogleCalendarAccessToken();
+  if (!creds.isConfigured && !accessToken) {
     return true;
   }
   try {
-    const accessToken = await getGoogleCalendarAccessToken();
+    const calendarId = creds.calendarId || "primary";
     let res: Response;
 
     if (accessToken) {
       const url = `https://www.googleapis.com/calendar/v3/calendars/${encodeURIComponent(
-        creds.calendarId
+        calendarId
       )}/events/${encodeURIComponent(eventId)}`;
       res = await fetch(url, {
         method: "DELETE",
@@ -486,11 +745,11 @@ export async function deleteGoogleCalendarEvent(eventId: string): Promise<boolea
       res = await fetch(url, { method: "DELETE" });
     }
 
-    if (!res.ok) {
+    if (!res.ok && res.status !== 404 && res.status !== 410) {
       const errorText = await res.text().catch(() => res.statusText);
       console.warn(`[Google Calendar] Falha ao excluir evento no Google Agenda (Status ${res.status}): ${errorText}`);
     }
-    return res.ok || res.status === 404;
+    return res.ok || res.status === 404 || res.status === 410;
   } catch (error) {
     console.warn("[Google Calendar] Exceção ao excluir evento no Google Agenda:", error);
     return false;

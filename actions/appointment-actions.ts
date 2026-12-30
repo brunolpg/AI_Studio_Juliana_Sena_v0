@@ -14,18 +14,21 @@ import {
   safeStorageUrlOrPathSchema,
 } from "@/lib/validations/storage-url";
 import {
-  isAllowedAppointmentDay,
   getAllowedSlotsForDate,
-  getAllowedStartTimesForDate,
+  getDayOfWeekFromDateString,
   getDayScheduleDescription,
+  getManageableSlotsForDate,
   getTodaySaoPauloDateString,
   getDurationInMinutes,
   calculateEndTime,
+  isSlotDefaultClosed,
   type Appointment,
   type AppointmentInput,
   type AppointmentFilter,
   type TimeSlot,
 } from "@/types/appointment";
+import type { AgendaOverride } from "@/types/availability";
+import { getSalvadorHoliday } from "@/lib/utils/brazil-holidays";
 import { createAppointmentSchema } from "@/lib/validations/appointment-schema";
 import {
   createGoogleCalendarEvent,
@@ -514,28 +517,128 @@ export async function getActivePatientsForSchedulingAction(): Promise<ActionResp
   }
 }
 
-function timeToDecimal(timeStr: string): number {
+function normalizeTimeHHMM(timeStr?: string | null): string | null {
+  if (!timeStr) return null;
+  const match = timeStr.trim().match(/^(\d{2}:\d{2})/);
+  return match ? match[1] : null;
+}
+
+function timeToMinutes(timeStr: string): number {
   if (!timeStr) return 0;
   const [h, m] = timeStr.split(":").map(Number);
-  return (isNaN(h) ? 0 : h) + (isNaN(m) ? 0 : m) / 60;
+  return (isNaN(h) ? 0 : h) * 60 + (isNaN(m) ? 0 : m);
+}
+
+function formatMinutesHHMM(totalMinutes: number): string {
+  const h = Math.floor(totalMinutes / 60);
+  const m = totalMinutes % 60;
+  return `${String(h).padStart(2, "0")}:${String(m).padStart(2, "0")}`;
 }
 
 function hasOverlap(start1: string, end1: string, start2: string, end2: string): boolean {
-  const s1 = timeToDecimal(start1);
-  const e1 = timeToDecimal(end1);
-  const s2 = timeToDecimal(start2);
-  const e2 = timeToDecimal(end2);
+  const s1 = timeToMinutes(start1);
+  const e1 = timeToMinutes(end1);
+  const s2 = timeToMinutes(start2);
+  const e2 = timeToMinutes(end2);
   return s1 < e2 && e1 > s2;
 }
 
+function overrideCoversSlot(
+  override: AgendaOverride,
+  slot: string,
+  endSlot: string
+): boolean {
+  if (override.dia_inteiro) return true;
+  const start = normalizeTimeHHMM(override.horario_inicio);
+  const end = normalizeTimeHHMM(override.horario_fim);
+  if (!start || !end) return false;
+  return hasOverlap(slot, endSlot, start, end);
+}
+
+function validateSlotRangeAgainstAvailableSlots(
+  slots: TimeSlot[],
+  startTime: string,
+  endTime: string,
+  unavailableFallbackMessage?: string
+): { valid: boolean; message?: string } {
+  if (!slots || slots.length === 0) {
+    return {
+      valid: false,
+      message:
+        unavailableFallbackMessage ||
+        "Não há expediente disponível nesta data.",
+    };
+  }
+
+  const startMin = timeToMinutes(startTime);
+  const endMin = timeToMinutes(endTime);
+  if (endMin <= startMin) {
+    return {
+      valid: false,
+      message: "Intervalo de horário inválido para o procedimento.",
+    };
+  }
+
+  const slotMap = new Map<string, TimeSlot>();
+  for (const s of slots) {
+    slotMap.set(s.slot, s);
+  }
+
+  if (!slotMap.has(startTime)) {
+    return {
+      valid: false,
+      message: "Horário fora da grade de atendimento disponível para esta data.",
+    };
+  }
+
+  for (let cursor = startMin; cursor < endMin; cursor += 30) {
+    const slotKey = formatMinutesHHMM(cursor);
+    const matchedSlot = slotMap.get(slotKey);
+
+    if (!matchedSlot) {
+      return {
+        valid: false,
+        message:
+          "A duração do procedimento ultrapassa os horários disponíveis ou invade um período sem expediente.",
+      };
+    }
+
+    if (matchedSlot.isOccupied) {
+      if (matchedSlot.blockSource === "appointment") {
+        return {
+          valid: false,
+          message: `O horário ${matchedSlot.slot} já está reservado para outro atendimento nesta data.`,
+        };
+      }
+      if (matchedSlot.blockSource === "google_event") {
+        return {
+          valid: false,
+          message: `O horário ${matchedSlot.slot} está bloqueado por um compromisso no Google Agenda.`,
+        };
+      }
+      return {
+        valid: false,
+        message: `O horário ${matchedSlot.slot} está bloqueado na agenda.`,
+      };
+    }
+  }
+
+  return { valid: true };
+}
+
 /**
- * 2. CONSULTA HORÁRIOS DISPONÍVEIS NA GRADE CONFORME O DIA DA SEMANA
- * - Segundas e Quintas: 09:00 às 16:00 (último atendimento 15:00-16:00)
- * - Sábados: 13:00 às 18:00 (último atendimento 17:00-18:00)
- * - Demais dias: Sem expediente (retorna lista vazia de horários)
+ * 2. CONSULTA HORÁRIOS DISPONÍVEIS NA GRADE DINÂMICA
+ * - Considera slots padrão do perfil + liberações excepcionais em agenda_disponibilidade
+ *   (manhã de sábado, domingos e feriados de Salvador-BA)
+ * - Aplica bloqueios manuais, consultas ativas e eventos sobrepostos do Google Calendar
  */
 export async function getTimeSlotsForDateAction(
-  dateStr: string
+  dateStr: string,
+  options?: {
+    excludeAppointmentId?: string;
+    excludeGoogleEventId?: string | null;
+    bypassCache?: boolean;
+  }
 ): Promise<ActionResponse<TimeSlot[]>> {
   let isAdmin = false;
   try {
@@ -543,20 +646,15 @@ export async function getTimeSlotsForDateAction(
     const supabase = authCtx.supabase;
     isAdmin = authCtx.isStaff;
 
-    if (!dateStr || !isAllowedAppointmentDay(dateStr, isAdmin)) {
-      const schedule = getDayScheduleDescription(dateStr, isAdmin);
+    if (!dateStr || !/^\d{4}-\d{2}-\d{2}$/.test(dateStr)) {
       return {
         success: true,
         data: [],
-        message: isAdmin
-          ? `Sem expediente (${schedule.dayName}). Atendimentos ocorrem de segunda a sexta (09h às 20h) e aos sábados (13h às 18h).`
-          : `Sem expediente na ${schedule.dayName}. Atendimentos ocorrem exclusivamente às segundas, quintas (09h às 16h) e sábados (13h às 18h).`,
+        message: "Data inválida. Utilize o formato AAAA-MM-DD.",
       };
     }
 
-    const standardDaySlots = getAllowedSlotsForDate(dateStr, isAdmin);
-
-    const [dbRes, googleRes] = await Promise.all([
+    const [dbRes, overridesRes, googleRes] = await Promise.all([
       supabase
         .from("appointments")
         .select(
@@ -567,6 +665,7 @@ export async function getTimeSlotsForDateAction(
                 horario_fim,
                 status,
                 client_id,
+                google_event_id,
                 pacientes (
                   nome
                 )
@@ -575,28 +674,113 @@ export async function getTimeSlotsForDateAction(
                 id,
                 horario_inicio,
                 horario_fim,
-                status
+                status,
+                google_event_id
               `
         )
         .eq("data", dateStr)
         .neq("status", "Cancelado"),
-      listGoogleCalendarEventsForDate(dateStr),
+      supabase
+        .from("agenda_disponibilidade")
+        .select(
+          isAdmin
+            ? "id, data, tipo, dia_inteiro, horario_inicio, horario_fim, motivo, google_event_id, synced_with_google, created_by, created_at, updated_at"
+            : "id, data, tipo, dia_inteiro, horario_inicio, horario_fim, google_event_id, synced_with_google, created_by, created_at, updated_at"
+        )
+        .eq("data", dateStr),
+      listGoogleCalendarEventsForDate(dateStr, Boolean(options?.bypassCache)),
     ]);
 
     let activeDbList: RawAppointmentRow[] = [];
     if (dbRes.error) {
       console.warn("Aviso ao buscar slots no Supabase:", dbRes.error.message);
     } else if (dbRes.data) {
-      activeDbList = dbRes.data as unknown as RawAppointmentRow[];
+      activeDbList = (dbRes.data as unknown as RawAppointmentRow[]).filter(
+        (apt) => !options?.excludeAppointmentId || apt.id !== options.excludeAppointmentId
+      );
     }
 
-    const { events: googleEvents } = googleRes;
+    const overrides: AgendaOverride[] = overridesRes.error
+      ? []
+      : (((overridesRes.data as unknown as AgendaOverride[] | null) || []).map((ov) => ({
+          ...ov,
+          motivo: isAdmin ? ov.motivo ?? null : null,
+        })));
 
-    const timeSlots: TimeSlot[] = standardDaySlots.map(({ slot, endSlot, label }) => {
-      // 1. Verifica colisão com o banco de dados Supabase
+    if (overridesRes.error) {
+      console.warn(
+        "Aviso ao buscar agenda_disponibilidade no Supabase:",
+        overridesRes.error.message
+      );
+    }
+
+    const googleEvents = googleRes.events.filter(
+      (evt) =>
+        !options?.excludeGoogleEventId || evt.id !== options.excludeGoogleEventId
+    );
+
+    const dayOfWeek = getDayOfWeekFromDateString(dateStr);
+    const isSunday = dayOfWeek === 0;
+    const holidayName = getSalvadorHoliday(dateStr);
+    const isDefaultClosedDay = isSunday || Boolean(holidayName);
+
+    const blockOverrides = overrides.filter((o) => o.tipo === "bloqueio");
+    const unlockOverrides = overrides.filter((o) => o.tipo === "liberacao");
+
+    // Grade elegível: slots padrão do perfil (exceto domingo/feriado) + slots default_closed liberados
+    const standardProfileSlots = isDefaultClosedDay
+      ? []
+      : getAllowedSlotsForDate(dateStr, isAdmin);
+
+    const unlockedDefaultClosedSlots = getManageableSlotsForDate(dateStr).filter(
+      (s) =>
+        isSlotDefaultClosed(dateStr, s.slot) &&
+        unlockOverrides.some((ov) => overrideCoversSlot(ov, s.slot, s.endSlot))
+    );
+
+    const eligibleSlotMap = new Map<
+      string,
+      { slot: string; endSlot: string; label: string }
+    >();
+    for (const s of [...standardProfileSlots, ...unlockedDefaultClosedSlots]) {
+      eligibleSlotMap.set(s.slot, s);
+    }
+
+    const eligibleSlots = Array.from(eligibleSlotMap.values()).sort((a, b) =>
+      a.slot.localeCompare(b.slot)
+    );
+
+    if (eligibleSlots.length === 0) {
+      if (isSunday) {
+        return {
+          success: true,
+          data: [],
+          message: "Sem expediente aos domingos.",
+        };
+      }
+      if (holidayName) {
+        return {
+          success: true,
+          data: [],
+          message: `Feriado em Salvador-BA (${holidayName}). Sem expediente nesta data.`,
+        };
+      }
+      const schedule = getDayScheduleDescription(dateStr, isAdmin);
+      return {
+        success: true,
+        data: [],
+        message: isAdmin
+          ? `Sem expediente (${schedule.dayName}). Atendimentos ocorrem de segunda a sexta (09h às 20h) e aos sábados (13h às 18h).`
+          : `Sem expediente na ${schedule.dayName}. Atendimentos ocorrem exclusivamente às segundas, quintas (09h às 16h) e sábados (13h às 18h).`,
+      };
+    }
+
+    const timeSlots: TimeSlot[] = eligibleSlots.map(({ slot, endSlot, label }) => {
+      // 1. Verifica colisão com consultas ativas no Supabase
       const dbMatch = activeDbList.find((apt) => {
-        const aptInicio = apt.horario_inicio;
-        const aptFim = apt.horario_fim || calculateEndTime(apt.horario_inicio, 30);
+        const aptInicio = normalizeTimeHHMM(apt.horario_inicio) || apt.horario_inicio;
+        const aptFim =
+          normalizeTimeHHMM(apt.horario_fim) || calculateEndTime(aptInicio, 30);
         return hasOverlap(slot, endSlot, aptInicio, aptFim);
       });
 
@@ -610,13 +794,32 @@ export async function getTimeSlotsForDateAction(
           endSlot,
           label,
           isOccupied: true,
+          blockSource: "appointment",
           occupiedPatientName: isAdmin
             ? patientData?.nome || "Consulta Agendada"
             : "Horário Ocupado",
         };
       }
 
-      // 2. Verifica colisão com eventos da Google Calendar API
+      // 2. Verifica bloqueios manuais (dia inteiro ou parciais) em agenda_disponibilidade
+      const blockMatch = blockOverrides.find((ov) =>
+        overrideCoversSlot(ov, slot, endSlot)
+      );
+
+      if (blockMatch) {
+        return {
+          slot,
+          endSlot,
+          label,
+          isOccupied: true,
+          blockSource: "manual_block",
+          occupiedPatientName: isAdmin
+            ? blockMatch.motivo || "Horário Bloqueado"
+            : "Horário Indisponível",
+        };
+      }
+
+      // 3. Verifica colisão com qualquer evento da Google Calendar API
       const googleMatch = googleEvents.find((evt) => {
         const evtInicio = evt.startTimeLocal || "00:00";
         const evtFim = evt.endTimeLocal || "23:59";
@@ -624,11 +827,16 @@ export async function getTimeSlotsForDateAction(
       });
 
       if (googleMatch) {
+        const isClinicBlock =
+          googleMatch.extendedProperties?.private?.clinicaBlock === "true" ||
+          (googleMatch.summary || "").trim().startsWith("[Bloqueio]");
+
         return {
           slot,
           endSlot,
           label,
           isOccupied: true,
+          blockSource: isClinicBlock ? "manual_block" : "google_event",
           occupiedPatientName: isAdmin
             ? googleMatch.summary || "Google Agenda"
             : "Horário Ocupado",
@@ -652,11 +860,15 @@ export async function getTimeSlotsForDateAction(
       return { success: false, message: error.message, data: [] };
     }
     console.error("Erro ao calcular time slots:", error);
-    // Em caso de erro transitório, devolve a grade padrão desocupada para não bloquear a UI
-    const fallbackSlots = getAllowedSlotsForDate(dateStr, isAdmin).map((s) => ({
-      ...s,
-      isOccupied: false,
-    }));
+    const holidayName = getSalvadorHoliday(dateStr);
+    const isSunday = getDayOfWeekFromDateString(dateStr) === 0;
+    const fallbackSlots =
+      isSunday || holidayName
+        ? []
+        : getAllowedSlotsForDate(dateStr, isAdmin).map((s) => ({
+            ...s,
+            isOccupied: false,
+          }));
     return {
       success: true,
       data: fallbackSlots,
@@ -780,26 +992,6 @@ export async function createAppointmentAction(
       }
     }
 
-    // 1. Validação rígida do dia da semana conforme o perfil
-    if (!isAllowedAppointmentDay(input.data, isStaff)) {
-      return {
-        success: false,
-        message: isStaff
-          ? "Atendimentos disponíveis de segunda-feira a sábado (sem expediente aos domingos)."
-          : "Atendimentos disponíveis apenas às segundas-feiras, quintas-feiras e sábados.",
-      };
-    }
-
-    // 2. Validação rígida do horário conforme o dia e perfil
-    const allowedTimes = getAllowedStartTimesForDate(input.data, isStaff);
-    if (!allowedTimes.includes(input.horario_inicio)) {
-      const schedule = getDayScheduleDescription(input.data, isStaff);
-      return {
-        success: false,
-        message: `Horário fora da grade de atendimento permitida para ${schedule.dayName} (${schedule.hoursDescription}).`,
-      };
-    }
-
     // Busca duração e valor diretamente na tabela procedimentos do banco de dados
     let dbProc: { id: string; procedimento: string; duracao?: number | null; valor?: number | null } | null = null;
     if (input.procedimento_id) {
@@ -855,19 +1047,53 @@ export async function createAppointmentAction(
     );
     const horario_fim = isStaff && input.horario_fim ? input.horario_fim : calculated_horario_fim;
 
-    // 3. Verificação de conflito no Supabase (horário já reservado na data com status != Cancelado)
-    const { data: conflict } = await supabase
-      .from("appointments")
-      .select("id")
-      .eq("data", input.data)
-      .eq("horario_inicio", input.horario_inicio)
-      .neq("status", "Cancelado")
-      .maybeSingle();
-
-    if (conflict) {
+    // 1. Validação dinâmica de disponibilidade real (expediente, feriados de Salvador-BA,
+    //    liberações/bloqueios em agenda_disponibilidade, consultas ativas e Google Calendar)
+    //    cobrindo toda a duração do procedimento (horario_inicio até horario_fim)
+    const availabilityRes = await getTimeSlotsForDateAction(input.data, {
+      bypassCache: true,
+    });
+    if (!availabilityRes.success) {
       return {
         success: false,
-        message: `O horário ${input.horario_inicio} já está reservado para outro atendimento nesta data.`,
+        message:
+          availabilityRes.message ||
+          "Não foi possível validar a disponibilidade para esta data.",
+      };
+    }
+
+    const rangeValidation = validateSlotRangeAgainstAvailableSlots(
+      availabilityRes.data || [],
+      input.horario_inicio,
+      horario_fim,
+      availabilityRes.message
+    );
+    if (!rangeValidation.valid) {
+      return {
+        success: false,
+        message:
+          rangeValidation.message ||
+          "Horário indisponível para o procedimento selecionado.",
+      };
+    }
+
+    // 2. Defesa em profundidade: verificação de sobreposição de intervalo no Supabase
+    const { data: dayAppointments } = await supabase
+      .from("appointments")
+      .select("id, horario_inicio, horario_fim")
+      .eq("data", input.data)
+      .neq("status", "Cancelado");
+
+    const hasDbOverlap = (dayAppointments || []).some((apt) => {
+      const aptStart = normalizeTimeHHMM(apt.horario_inicio) || apt.horario_inicio;
+      const aptEnd = normalizeTimeHHMM(apt.horario_fim) || calculateEndTime(aptStart, 30);
+      return hasOverlap(input.horario_inicio, horario_fim, aptStart, aptEnd);
+    });
+
+    if (hasDbOverlap) {
+      return {
+        success: false,
+        message: `O intervalo ${input.horario_inicio} - ${horario_fim} já possui conflito com outro atendimento nesta data.`,
       };
     }
 
@@ -1015,6 +1241,8 @@ export async function createAppointmentAction(
     });
 
     revalidatePath("/");
+    revalidatePath("/appointments");
+    revalidatePath("/disponibilidade");
 
     return {
       success: true,
@@ -1195,56 +1423,87 @@ export async function updateAppointmentAction(
       }
     }
 
-    // Validação rígida de dia permitido na edição/reagendamento
-    if (updates.data && !isAllowedAppointmentDay(targetDate, isStaff)) {
-      return {
-        success: false,
-        message: isStaff
-          ? "Atendimentos disponíveis de segunda-feira a sábado (sem expediente aos domingos)."
-          : "Atendimentos disponíveis apenas às segundas-feiras, quintas-feiras e sábados.",
-      };
-    }
-
-    // Validação rígida de horário permitido na edição/reagendamento
-    if (
-      (updates.data || updates.horario_inicio) &&
-      !getAllowedStartTimesForDate(targetDate, isStaff).includes(targetStart)
-    ) {
-      const schedule = getDayScheduleDescription(targetDate, isStaff);
-      return {
-        success: false,
-        message: `Horário fora da grade de atendimento permitida para ${schedule.dayName} (${schedule.hoursDescription}).`,
-      };
-    }
-
-    // 2. Se mudou data ou horário, verifica colisão no Supabase
-    if (targetDate !== current.data || targetStart !== current.horario_inicio) {
-      const { data: conflict } = await supabase
-        .from("appointments")
-        .select("id")
-        .neq("id", appointmentId)
-        .eq("data", targetDate)
-        .eq("horario_inicio", targetStart)
-        .neq("status", "Cancelado")
-        .maybeSingle();
-
-      if (conflict) {
-        return {
-          success: false,
-          message: `O horário ${targetStart} no dia ${targetDate} já está ocupado.`,
-        };
-      }
-    }
-
     const effectiveProcedimento = isStaff && updates.procedimento ? updates.procedimento : current.procedimento;
 
     let targetEnd = current.horario_fim;
     if (updates.horario_inicio || (isStaff && updates.procedimento)) {
-      const matchedProc = PROCEDIMENTOS_CADASTRAIS.find((p) => p.procedimento === effectiveProcedimento);
-      const duracaoMinutos = getDurationInMinutes(matchedProc?.duracao);
+      let dbProcDuracao: number | null = null;
+      const { data: dbProc } = await supabase
+        .from("procedimentos")
+        .select("duracao")
+        .ilike("procedimento", effectiveProcedimento.trim())
+        .maybeSingle();
+
+      if (dbProc?.duracao) {
+        dbProcDuracao = Number(dbProc.duracao);
+      }
+
+      const matchedProc = PROCEDIMENTOS_CADASTRAIS.find(
+        (p) => p.procedimento.toLowerCase().trim() === effectiveProcedimento.toLowerCase().trim()
+      );
+      const duracaoMinutos = getDurationInMinutes(dbProcDuracao ?? matchedProc?.duracao);
 
       const startSlot = updates.horario_inicio || current.horario_inicio;
       targetEnd = calculateEndTime(startSlot, duracaoMinutos);
+    }
+
+    // 2. Validação dinâmica de disponibilidade (expediente, feriados, bloqueios/liberações e Google Calendar)
+    //    quando houver alteração de data, horário ou procedimento
+    const isScheduleChanged =
+      targetDate !== current.data ||
+      targetStart !== current.horario_inicio ||
+      targetEnd !== current.horario_fim;
+
+    if (isScheduleChanged) {
+      const availabilityRes = await getTimeSlotsForDateAction(targetDate, {
+        excludeAppointmentId: appointmentId,
+        excludeGoogleEventId: current.google_event_id,
+        bypassCache: true,
+      });
+
+      if (!availabilityRes.success) {
+        return {
+          success: false,
+          message:
+            availabilityRes.message ||
+            "Não foi possível validar a disponibilidade para a nova data/horário.",
+        };
+      }
+
+      const rangeValidation = validateSlotRangeAgainstAvailableSlots(
+        availabilityRes.data || [],
+        targetStart,
+        targetEnd,
+        availabilityRes.message
+      );
+      if (!rangeValidation.valid) {
+        return {
+          success: false,
+          message:
+            rangeValidation.message ||
+            `O horário ${targetStart} no dia ${targetDate} não está disponível.`,
+        };
+      }
+
+      const { data: dayAppointments } = await supabase
+        .from("appointments")
+        .select("id, horario_inicio, horario_fim")
+        .neq("id", appointmentId)
+        .eq("data", targetDate)
+        .neq("status", "Cancelado");
+
+      const hasDbOverlap = (dayAppointments || []).some((apt) => {
+        const aptStart = normalizeTimeHHMM(apt.horario_inicio) || apt.horario_inicio;
+        const aptEnd = normalizeTimeHHMM(apt.horario_fim) || calculateEndTime(aptStart, 30);
+        return hasOverlap(targetStart, targetEnd, aptStart, aptEnd);
+      });
+
+      if (hasDbOverlap) {
+        return {
+          success: false,
+          message: `O horário ${targetStart} - ${targetEnd} no dia ${targetDate} já está ocupado.`,
+        };
+      }
     }
 
     // Allowlist estrita de campos atualizáveis (evita alteração de valores, transacao_id ou status_pagamento por paciente)
@@ -1373,6 +1632,8 @@ export async function updateAppointmentAction(
     }
 
     revalidatePath("/");
+    revalidatePath("/appointments");
+    revalidatePath("/disponibilidade");
 
     return {
       success: true,

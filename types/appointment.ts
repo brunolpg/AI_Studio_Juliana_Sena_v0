@@ -1,3 +1,5 @@
+import { isSalvadorHoliday } from "@/lib/utils/brazil-holidays";
+
 export type AppointmentStatus = "Confirmado" | "Pendente" | "Concluído" | "Cancelado";
 
 export interface Appointment {
@@ -61,6 +63,7 @@ export interface TimeSlot {
   label: string; // "09:00 - 10:00"
   isOccupied: boolean;
   occupiedPatientName?: string;
+  blockSource?: "appointment" | "manual_block" | "google_event" | "default_closed";
 }
 
 /**
@@ -114,6 +117,18 @@ export const WEEKDAY_ADMIN_SLOTS: Array<{ slot: string; endSlot: string; label: 
 ];
 
 /**
+ * Grade da manhã de Sábado (fechada por padrão, gerenciável para liberação excepcional): 09:00 às 12:00 (intervalos de 30m)
+ */
+export const SATURDAY_MORNING_SLOTS: Array<{ slot: string; endSlot: string; label: string }> = [
+  { slot: "09:00", endSlot: "09:30", label: "09:00 - 09:30" },
+  { slot: "09:30", endSlot: "10:00", label: "09:30 - 10:00" },
+  { slot: "10:00", endSlot: "10:30", label: "10:00 - 10:30" },
+  { slot: "10:30", endSlot: "11:00", label: "10:30 - 11:00" },
+  { slot: "11:00", endSlot: "11:30", label: "11:00 - 11:30" },
+  { slot: "11:30", endSlot: "12:00", label: "11:30 - 12:00" },
+];
+
+/**
  * Grade de Sábados: 13:00 às 18:00 (intervalos de 30m)
  */
 export const SATURDAY_SLOTS: Array<{ slot: string; endSlot: string; label: string }> = [
@@ -127,6 +142,14 @@ export const SATURDAY_SLOTS: Array<{ slot: string; endSlot: string; label: strin
   { slot: "16:30", endSlot: "17:00", label: "16:30 - 17:00" },
   { slot: "17:00", endSlot: "17:30", label: "17:00 - 17:30" },
   { slot: "17:30", endSlot: "18:00", label: "17:30 - 18:00" },
+];
+
+/**
+ * Grade gerenciável para Sábados e Domingos: 09:00–12:00 e 13:00–18:00 (pausa 12:00–13:00)
+ */
+export const WEEKEND_MANAGEABLE_SLOTS: Array<{ slot: string; endSlot: string; label: string }> = [
+  ...SATURDAY_MORNING_SLOTS,
+  ...SATURDAY_SLOTS,
 ];
 
 /**
@@ -270,6 +293,38 @@ export function getAllowedStartTimesForDate(
   isAdminOrProfessional = false
 ): string[] {
   return getAllowedSlotsForDate(dateStr, isAdminOrProfessional).map((s) => s.slot);
+}
+
+/**
+ * Retorna a grade completa gerenciável para uma data YYYY-MM-DD:
+ * - Seg a Sex: WEEKDAY_ADMIN_SLOTS (09:00–12:00 e 13:00–20:00)
+ * - Sábado e Domingo: WEEKEND_MANAGEABLE_SLOTS (09:00–12:00 e 13:00–18:00)
+ */
+export function getManageableSlotsForDate(
+  dateStr: string
+): Array<{ slot: string; endSlot: string; label: string }> {
+  const dayOfWeek = getDayOfWeekFromDateString(dateStr);
+  if (dayOfWeek >= 1 && dayOfWeek <= 5) {
+    return WEEKDAY_ADMIN_SLOTS;
+  }
+  if (dayOfWeek === 0 || dayOfWeek === 6) {
+    return WEEKEND_MANAGEABLE_SLOTS;
+  }
+  return [];
+}
+
+/**
+ * Indica se o slot pertence a um período fechado por padrão:
+ * - Domingo (dayOfWeek === 0)
+ * - Feriado em Salvador-BA (isSalvadorHoliday)
+ * - Manhã de sábado (dayOfWeek === 6 e slot < "12:00")
+ */
+export function isSlotDefaultClosed(dateStr: string, slot: string): boolean {
+  const dayOfWeek = getDayOfWeekFromDateString(dateStr);
+  if (dayOfWeek === 0) return true;
+  if (isSalvadorHoliday(dateStr)) return true;
+  if (dayOfWeek === 6 && slot < "12:00") return true;
+  return false;
 }
 
 /**

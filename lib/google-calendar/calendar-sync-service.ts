@@ -236,11 +236,28 @@ export async function performFullSync() {
           cancelled++;
           console.log(`[Google Sync] Evento ${ev.id} marcado como 'Cancelado' no Supabase (cancelado no Google Calendar).`);
         }
+
+        // Sync bidirecional: remove bloqueio de agenda correspondente quando excluído no Google Calendar
+        const { error: blockDelErr } = await supabase
+          .from("agenda_disponibilidade")
+          .delete()
+          .eq("google_event_id", ev.id);
+
+        if (blockDelErr) {
+          console.warn(`[Google Sync] Aviso ao remover bloqueio cancelado ${ev.id} de agenda_disponibilidade:`, blockDelErr.message);
+        }
+
         continue;
       }
 
       // Registra ID como evento ativo
       activeGoogleEventIds.add(ev.id);
+
+      // Ignora eventos de bloqueio da clínica na importação de consultas de pacientes
+      const isClinicBlockEvent =
+        ev.extendedProperties?.private?.clinicaBlock === "true" ||
+        (ev.summary || "").trim().startsWith("[Bloqueio]");
+      if (isClinicBlockEvent) continue;
 
       if (!ev.start?.dateTime || !ev.summary) continue;
 
@@ -327,6 +344,32 @@ export async function performFullSync() {
             cancelled++;
             console.log(`[Google Sync] Agendamento local ${apt.id} (Google ID: ${apt.google_event_id}) marcado como 'Cancelado' por ausência na agenda ativa do Google.`);
           }
+        }
+      }
+    }
+
+    // 4. Sync bidirecional de bloqueios: remove registros em agenda_disponibilidade cujo google_event_id não consta mais na agenda ativa
+    const { data: localSyncedBlocks } = await supabase
+      .from("agenda_disponibilidade")
+      .select("id, google_event_id")
+      .eq("tipo", "bloqueio")
+      .eq("synced_with_google", true)
+      .not("google_event_id", "is", null)
+      .gte("data", timeMin.split("T")[0]);
+
+    if (localSyncedBlocks && localSyncedBlocks.length > 0) {
+      const obsoleteIds = localSyncedBlocks
+        .filter((b) => b.google_event_id && !activeGoogleEventIds.has(b.google_event_id))
+        .map((b) => b.id);
+
+      if (obsoleteIds.length > 0) {
+        const { error: delBlocksErr } = await supabase
+          .from("agenda_disponibilidade")
+          .delete()
+          .in("id", obsoleteIds);
+
+        if (delBlocksErr) {
+          console.warn("[Google Sync] Aviso ao remover bloqueios obsoletos de agenda_disponibilidade:", delBlocksErr.message);
         }
       }
     }
