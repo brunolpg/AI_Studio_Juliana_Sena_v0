@@ -434,7 +434,8 @@ function revalidateAvailabilityPaths() {
 export async function getMonthAvailabilitySummaryAction(
   year: number,
   month: number,
-  mode?: "staff" | "patient"
+  mode?: "staff" | "patient",
+  bypassCache = false
 ): Promise<ActionResponse<Record<string, DayAvailabilitySummary>>> {
   try {
     const authCtx = await requireAuth();
@@ -474,7 +475,7 @@ export async function getMonthAvailabilitySummaryAction(
         )
         .gte("data", startDateStr)
         .lte("data", endDateStr),
-      listGoogleCalendarEventsForRange(startDateStr, endDateStr, false),
+      listGoogleCalendarEventsForRange(startDateStr, endDateStr, bypassCache),
     ]);
 
     if (aptsRes.error) {

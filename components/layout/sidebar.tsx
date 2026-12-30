@@ -78,7 +78,7 @@ export function Sidebar({ currentTab, onTabChange, className = "" }: SidebarProp
 
   const handleItemClick = (item: (typeof navItems)[0]) => {
     const fallbackUrl = isStaff ? "/dashboard" : "/appointments";
-    if (pathname && pathname.startsWith("/formulas")) {
+    if (pathname && (pathname.startsWith("/formulas") || pathname.startsWith("/disponibilidade"))) {
       router.push(item.href || fallbackUrl);
       return;
     }
@@ -125,7 +125,11 @@ export function Sidebar({ currentTab, onTabChange, className = "" }: SidebarProp
         </div>
         {navItems.map((item) => {
           const Icon = item.icon;
-          const isActive = currentTab === item.id || (item.id === "pops" && pathname === "/pops");
+          const isStandaloneRoute = Boolean(
+            pathname && (pathname.startsWith("/formulas") || pathname.startsWith("/disponibilidade"))
+          );
+          const isActive =
+            !isStandaloneRoute && (currentTab === item.id || (item.id === "pops" && pathname === "/pops"));
 
           return (
             <button

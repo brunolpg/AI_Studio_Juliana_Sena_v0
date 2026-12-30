@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState, useRef, useEffect } from "react";
-import { ChevronDown, LogOut, Sun, Moon, Monitor, ShieldCheck, FlaskConical, KeyRound, ClipboardList } from "lucide-react";
+import { ChevronDown, LogOut, Sun, Moon, Monitor, ShieldCheck, FlaskConical, KeyRound, ClipboardList, CalendarOff } from "lucide-react";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { ChangePasswordModal } from "@/components/ChangePasswordModal";
 import { useAuth } from "@/components/auth/auth-context";
@@ -552,6 +552,15 @@ export function UserMenu({
                   >
                     <FlaskConical className="w-4 h-4 text-teal-600 dark:text-teal-400 transition-transform group-hover:scale-105 shrink-0" />
                     <span className="truncate">Catálogo de Fórmulas</span>
+                  </a>
+
+                  <a
+                    href="/disponibilidade"
+                    className="w-full min-h-[44px] flex items-center gap-2.5 px-3 py-2.5 text-xs font-semibold text-primary hover:bg-surface-container-high rounded-md-lg transition-colors cursor-pointer group"
+                    onClick={() => setIsOpen(false)}
+                  >
+                    <CalendarOff className="w-4 h-4 text-primary transition-transform group-hover:scale-105 shrink-0" />
+                    <span className="truncate">Bloqueio de Agenda</span>
                   </a>
                 </>
               )}

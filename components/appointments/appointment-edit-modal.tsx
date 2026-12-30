@@ -13,22 +13,21 @@ import {
   Trash2,
   UploadCloud,
   Lock,
+  RefreshCw,
 } from "lucide-react";
 import { AppointmentCalendarPicker } from "./appointment-calendar-picker";
 import { TimeSlotGrid } from "./time-slot-grid";
-import { getTimeSlotsForDateAction, updateAppointmentAction } from "@/actions/appointment-actions";
+import {
+  getTimeSlotsForDateAction,
+  updateAppointmentAction,
+} from "@/actions/appointment-actions";
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { useToast } from "@/components/ui/toast";
 import { useAuth } from "@/components/auth/auth-context";
 import { validateFileSize } from "@/lib/validations/file-upload";
 import { compressReceiptFile } from "@/lib/utils/compressFile";
 import type { Appointment, AppointmentStatus, TimeSlot } from "@/types/appointment";
-import {
-  isAllowedAppointmentDay,
-  getAllowedStartTimesForDate,
-  getDayScheduleDescription,
-  getMinSelectableAppointmentDateString,
-} from "@/types/appointment";
+import { getMinSelectableAppointmentDateString } from "@/types/appointment";
 
 interface AppointmentEditModalProps {
   isOpen: boolean;
@@ -64,6 +63,9 @@ function AppointmentEditModalContent({ appointment, onClose, onSuccess }: EditCo
   const [date, setDate] = useState<string>(appointment.data);
   const [selectedSlot, setSelectedSlot] = useState<string | null>(appointment.horario_inicio);
   const [slots, setSlots] = useState<TimeSlot[]>([]);
+  const [slotsEmptyMessage, setSlotsEmptyMessage] = useState<string | null>(null);
+  const [calendarRefreshTrigger, setCalendarRefreshTrigger] = useState<number>(0);
+  const [isSyncingSlots, setIsSyncingSlots] = useState(false);
   const [isLoadingSlots, setIsLoadingSlots] = useState(false);
   const [procedimento, setProcedimento] = useState(appointment.procedimento);
   const [observacoes, setObservacoes] = useState(appointment.observacoes || "");
@@ -84,15 +86,20 @@ function AppointmentEditModalContent({ appointment, onClose, onSuccess }: EditCo
       if (!date) return;
       setIsLoadingSlots(true);
       try {
-        const res = await getTimeSlotsForDateAction(date);
-        if (isMounted && res.success && res.data) {
-          const adjusted = res.data.map((s) => {
-            if (s.slot === appointment.horario_inicio && date === appointment.data) {
-              return { ...s, isOccupied: false };
-            }
-            return s;
-          });
-          setSlots(adjusted);
+        const res = await getTimeSlotsForDateAction(date, {
+          excludeAppointmentId: appointment.id,
+          excludeGoogleEventId: appointment.google_event_id,
+        });
+        if (isMounted) {
+          if (res.success && res.data) {
+            setSlots(res.data);
+            setSlotsEmptyMessage(
+              res.data.length === 0 ? res.message || null : null
+            );
+          } else {
+            setSlots([]);
+            setSlotsEmptyMessage(res.message || null);
+          }
         }
       } catch (err) {
         console.error(err);
@@ -106,7 +113,39 @@ function AppointmentEditModalContent({ appointment, onClose, onSuccess }: EditCo
     return () => {
       isMounted = false;
     };
-  }, [date, appointment.horario_inicio, appointment.data]);
+  }, [date, appointment.id, appointment.google_event_id]);
+
+  const handleRefreshSlots = async () => {
+    if (!date) return;
+    setIsSyncingSlots(true);
+    try {
+      const res = await getTimeSlotsForDateAction(date, {
+        excludeAppointmentId: appointment.id,
+        excludeGoogleEventId: appointment.google_event_id,
+        bypassCache: true,
+      });
+      setCalendarRefreshTrigger((n) => n + 1);
+      if (res.success && res.data) {
+        setSlots(res.data);
+        setSlotsEmptyMessage(
+          res.data.length === 0 ? res.message || null : null
+        );
+        toast({
+          type: "success",
+          title: "Horários atualizados",
+          description: "Disponibilidade sincronizada com a agenda e o Google Calendar.",
+        });
+      }
+    } catch {
+      toast({
+        type: "error",
+        title: "Falha ao atualizar",
+        description: "Não foi possível recarregar os horários agora.",
+      });
+    } finally {
+      setIsSyncingSlots(false);
+    }
+  };
 
   const handleUploadFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -213,22 +252,18 @@ function AppointmentEditModalContent({ appointment, onClose, onSuccess }: EditCo
       }
     }
 
-    if (!isAllowedAppointmentDay(date, isAdminOrProfessional)) {
-      setErrorMsg(
-        isAdminOrProfessional
-          ? "Atendimentos disponíveis de segunda-feira a sábado (sem expediente aos domingos)."
-          : "Atendimentos disponíveis apenas às segundas-feiras, quintas-feiras e sábados."
-      );
-      return;
-    }
-
     if (!selectedSlot) {
       setErrorMsg("Selecione um horário.");
       return;
     }
 
-    if (!getAllowedStartTimesForDate(date, isAdminOrProfessional).includes(selectedSlot)) {
-      setErrorMsg("Horário fora da grade de atendimento permitida para este dia.");
+    const isChangingDateOrTime =
+      date !== appointment.data || selectedSlot !== appointment.horario_inicio;
+    const chosenSlot = slots.find((s) => s.slot === selectedSlot);
+    if (isChangingDateOrTime && (!chosenSlot || chosenSlot.isOccupied)) {
+      setErrorMsg(
+        "O horário selecionado não está disponível nesta data. Escolha outro horário livre na grade."
+      );
       return;
     }
 
@@ -375,14 +410,29 @@ function AppointmentEditModalContent({ appointment, onClose, onSuccess }: EditCo
               onSelectDate={(d) => setDate(d)}
               minDate={isPatient ? getMinSelectableAppointmentDateString() : undefined}
               isAdminOrProfessional={isAdminOrProfessional}
+              refreshTrigger={calendarRefreshTrigger}
             />
           </div>
 
           <div className="space-y-1.5">
-            <label className="text-xs font-bold text-slate-700 dark:text-slate-200 flex items-center gap-1">
-              <Clock className="w-3.5 h-3.5 text-teal-600" />
-              <span>Horário</span>
-            </label>
+            <div className="flex items-center justify-between gap-2">
+              <label className="text-xs font-bold text-on-surface flex items-center gap-1">
+                <Clock className="w-3.5 h-3.5 text-primary" />
+                <span>Horário</span>
+              </label>
+              <button
+                type="button"
+                onClick={handleRefreshSlots}
+                disabled={isSyncingSlots || isLoadingSlots}
+                className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-semibold bg-surface-container text-on-surface-variant hover:bg-surface-container-high transition-colors cursor-pointer disabled:opacity-50"
+                title="Sincronizar horários em tempo real com o Google Calendar"
+              >
+                <RefreshCw
+                  className={`w-3 h-3 ${isSyncingSlots ? "animate-spin" : ""}`}
+                />
+                <span>Atualizar</span>
+              </button>
+            </div>
             <TimeSlotGrid
               slots={slots}
               selectedSlot={selectedSlot}
@@ -390,6 +440,7 @@ function AppointmentEditModalContent({ appointment, onClose, onSuccess }: EditCo
               isLoading={isLoadingSlots}
               dateStr={date}
               isAdminOrProfessional={isAdminOrProfessional}
+              emptyMessage={slotsEmptyMessage}
             />
           </div>
         </div>

@@ -45,7 +45,8 @@ export async function middleware(request: NextRequest) {
     pathname.startsWith("/appointments") ||
     pathname.startsWith("/formulas") ||
     pathname.startsWith("/pops") ||
-    pathname.startsWith("/termos");
+    pathname.startsWith("/termos") ||
+    pathname.startsWith("/disponibilidade");
 
   if (!user) {
     if (isPrivateRoute) {
@@ -77,7 +78,8 @@ export async function middleware(request: NextRequest) {
       pathname.startsWith("/patients") ||
       pathname.startsWith("/formulas") ||
       pathname.startsWith("/pops") ||
-      pathname.startsWith("/termos");
+      pathname.startsWith("/termos") ||
+      pathname.startsWith("/disponibilidade");
 
     if (isStaffOnlyRoute) {
       return NextResponse.redirect(new URL("/", request.url));
@@ -96,5 +98,6 @@ export const config = {
     "/formulas/:path*",
     "/pops/:path*",
     "/termos/:path*",
+    "/disponibilidade/:path*",
   ],
 };

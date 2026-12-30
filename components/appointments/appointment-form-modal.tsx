@@ -49,8 +49,6 @@ import { generateGoogleCalendarTemplateUrl } from "@/lib/google-calendar/calenda
 import { PROCEDIMENTO_CATEGORIES, PROCEDIMENTOS_CADASTRAIS, type Procedimento } from "@/lib/procedimentos-mock";
 import {
   getNextAllowedAppointmentDate,
-  isAllowedAppointmentDay,
-  getAllowedStartTimesForDate,
   getDayScheduleDescription,
   getMinSelectableAppointmentDateString,
   getTodaySaoPauloDateString,
@@ -190,6 +188,8 @@ function AppointmentFormModalContent({
   const [selectedDate, setSelectedDate] = useState<string>(defaultDate);
   const [selectedSlot, setSelectedSlot] = useState<string | null>(null);
   const [slots, setSlots] = useState<TimeSlot[]>([]);
+  const [slotsEmptyMessage, setSlotsEmptyMessage] = useState<string | null>(null);
+  const [calendarRefreshTrigger, setCalendarRefreshTrigger] = useState<number>(0);
   const [isLoadingSlots, setIsLoadingSlots] = useState(false);
 
   // Estados de procedimentos dinâmicos
@@ -627,15 +627,19 @@ function AppointmentFormModalContent({
           if (res.success && res.data) {
             const loadedSlots = res.data;
             setSlots(loadedSlots);
+            setSlotsEmptyMessage(
+              loadedSlots.length === 0 ? res.message || null : null
+            );
 
-            // Mantém horário se ainda disponível
+            // Mantém horário se ainda existir na grade e estiver disponível
             setSelectedSlot((prev) => {
               if (!prev) return null;
               const currentSlotObj = loadedSlots.find((s) => s.slot === prev);
-              return currentSlotObj?.isOccupied ? null : prev;
+              return currentSlotObj && !currentSlotObj.isOccupied ? prev : null;
             });
           } else {
             setSlots([]);
+            setSlotsEmptyMessage(res.message || null);
             if (res.message) {
               setErrorMsg(res.message);
             }
@@ -671,8 +675,12 @@ function AppointmentFormModalContent({
     setIsSyncingCalendar(true);
     try {
       const res = await syncAndRefreshSlotsAction(selectedDate);
+      setCalendarRefreshTrigger((n) => n + 1);
       if (res.success && res.data) {
         setSlots(res.data);
+        setSlotsEmptyMessage(
+          res.data.length === 0 ? res.message || null : null
+        );
         // Desmarca slot selecionado caso tenha sido ocupado após sincronização
         setSelectedSlot((prev) => {
           if (!prev) return null;
@@ -685,9 +693,14 @@ function AppointmentFormModalContent({
           description: "Horários atualizados com base nos eventos da agenda e agendamentos.",
         });
       } else {
-        const fallback = await getTimeSlotsForDateAction(selectedDate);
+        const fallback = await getTimeSlotsForDateAction(selectedDate, {
+          bypassCache: true,
+        });
         if (fallback.success && fallback.data) {
           setSlots(fallback.data);
+          setSlotsEmptyMessage(
+            fallback.data.length === 0 ? fallback.message || null : null
+          );
         }
         toast({
           type: "info",
@@ -835,25 +848,17 @@ function AppointmentFormModalContent({
       }
     }
 
-    // Validação de dias permitidos conforme perfil
-    if (!isAllowedAppointmentDay(selectedDate, isAdminOrProfessional)) {
-      setErrorMsg(
-        isAdminOrProfessional
-          ? "A Dra. Juliana atende de segunda a sexta (09h-20h) e aos sábados (13h-18h)."
-          : "A Dra. Juliana atende apenas às segundas, quintas (09h-16h) e sábados (13h-18h)."
-      );
-      return;
-    }
-
     if (!selectedSlot) {
       setErrorMsg("Selecione um dos horários disponíveis na grade.");
       return;
     }
 
-    // Validação de horário permitido para o dia conforme perfil
-    const allowedTimes = getAllowedStartTimesForDate(selectedDate, isAdminOrProfessional);
-    if (!allowedTimes.includes(selectedSlot)) {
-      setErrorMsg("Horário fora da grade de atendimento permitida para este dia.");
+    // Valida contra a grade dinâmica carregada (respeita feriados, bloqueios e liberações excepcionais)
+    const chosenSlot = slots.find((s) => s.slot === selectedSlot);
+    if (!chosenSlot || chosenSlot.isOccupied) {
+      setErrorMsg(
+        "O horário selecionado não está mais disponível nesta data. Atualize a grade ou escolha outro horário."
+      );
       return;
     }
 
@@ -1161,6 +1166,7 @@ function AppointmentFormModalContent({
                 onSelectDate={(d) => setSelectedDate(d)}
                 minDate={minDate}
                 isAdminOrProfessional={isAdminOrProfessional}
+                refreshTrigger={calendarRefreshTrigger}
               />
 
               <div className="flex items-center justify-between text-[11px] px-1">
@@ -1196,6 +1202,7 @@ function AppointmentFormModalContent({
                 dateStr={selectedDate}
                 duracao={selectedDurationMinutes}
                 isAdminOrProfessional={isAdminOrProfessional}
+                emptyMessage={slotsEmptyMessage}
               />
             </div>
           </div>

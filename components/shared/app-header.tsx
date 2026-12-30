@@ -78,7 +78,7 @@ export function AppHeader({ currentTab, onTabChange }: AppHeaderProps) {
 
   const handleItemClick = (item: (typeof navItems)[0]) => {
     const fallbackUrl = isStaff ? "/dashboard" : "/appointments";
-    if (pathname && pathname.startsWith("/formulas")) {
+    if (pathname && (pathname.startsWith("/formulas") || pathname.startsWith("/disponibilidade"))) {
       router.push(item.href || fallbackUrl);
       return;
     }
@@ -130,7 +130,11 @@ export function AppHeader({ currentTab, onTabChange }: AppHeaderProps) {
           </div>
           {navItems.map((item) => {
             const Icon = item.icon;
-            const isActive = currentTab === item.id || (item.id === "pops" && pathname === "/pops");
+            const isStandaloneRoute = Boolean(
+              pathname && (pathname.startsWith("/formulas") || pathname.startsWith("/disponibilidade"))
+            );
+            const isActive =
+              !isStandaloneRoute && (currentTab === item.id || (item.id === "pops" && pathname === "/pops"));
 
             return (
               <button
@@ -187,7 +191,11 @@ export function AppHeader({ currentTab, onTabChange }: AppHeaderProps) {
         <nav className="flex-1 flex flex-col items-center gap-1.5 w-full px-1 overflow-y-auto no-scrollbar overscroll-contain min-h-0">
           {navItems.map((item) => {
             const Icon = item.icon;
-            const isActive = currentTab === item.id || (item.id === "pops" && pathname === "/pops");
+            const isStandaloneRoute = Boolean(
+              pathname && (pathname.startsWith("/formulas") || pathname.startsWith("/disponibilidade"))
+            );
+            const isActive =
+              !isStandaloneRoute && (currentTab === item.id || (item.id === "pops" && pathname === "/pops"));
 
             return (
               <button
@@ -247,7 +255,9 @@ export function AppHeader({ currentTab, onTabChange }: AppHeaderProps) {
                   </span>
                 </h1>
                 <p className="text-[10px] text-teal-700 dark:text-teal-400 font-semibold tracking-wide truncate">
-                  {currentTab === "pacientes"
+                  {pathname?.startsWith("/disponibilidade")
+                    ? "Bloqueio e Liberação de Agenda"
+                    : currentTab === "pacientes"
                     ? "Painel de Pacientes & Cadastros"
                     : currentTab === "prontuarios"
                     ? "Prontuário Eletrônico & Evoluções"
@@ -279,7 +289,11 @@ export function AppHeader({ currentTab, onTabChange }: AppHeaderProps) {
       >
         {navItems.map((item) => {
           const Icon = item.icon;
-          const isActive = currentTab === item.id || (item.id === "pops" && pathname === "/pops");
+          const isStandaloneRoute = Boolean(
+            pathname && (pathname.startsWith("/formulas") || pathname.startsWith("/disponibilidade"))
+          );
+          const isActive =
+            !isStandaloneRoute && (currentTab === item.id || (item.id === "pops" && pathname === "/pops"));
 
           return (
             <button
