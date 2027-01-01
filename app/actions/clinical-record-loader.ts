@@ -4,6 +4,7 @@ import { verifyProfissionalOrOwnPaciente } from "@/lib/auth/session";
 import { sanitizeVehicleText, formatPrescriptionSummaryString } from "@/lib/prescricoes/format";
 import type {
   ClinicalEvolution,
+  ClinicalNote,
   MedicalHistory,
   PrescriptionItem,
 } from "@/types/clinical-record";
@@ -30,6 +31,7 @@ export interface ClinicalTabCounts {
 export interface ClinicalSectionPayload {
   evolutions?: ClinicalEvolution[];
   vitalEvolutions?: ClinicalEvolution[];
+  clinicalNotes?: ClinicalNote[];
   medicalHistory?: MedicalHistory;
   aestheticData?: { facial: any; corporal: any };
   prescriptions?: PrescriptionItem[];
@@ -148,6 +150,23 @@ const EVOLUCOES_LIST_COLUMNS_ADMIN = `
     atencao_critica_titulo,
     atencao_critica_texto
   )
+`;
+
+const NOTAS_CLINICAS_LIST_COLUMNS = `
+  id,
+  paciente_id,
+  profissional_id,
+  profissional,
+  conteudo,
+  status,
+  nota_origem_id,
+  motivo_arquivamento,
+  arquivado_em,
+  payload_hash,
+  algoritmo,
+  assinado_em,
+  created_at,
+  updated_at
 `;
 
 const PRESCRICOES_LIST_COLUMNS = `
@@ -536,14 +555,23 @@ export async function getClinicalTabBundleAction(
     if (includeCounts) {
       if (activeTab !== "evolucoes" && !isPatientRole) {
         countPromises.push(
-          Promise.resolve(
-            supabase
-              .from("evolucoes_clinicas")
-              .select("id", { count: "exact", head: true })
-              .eq("paciente_id", pacienteId)
-          )
-            .then(({ count }) => {
-              counts.evolucoes = count ?? 0;
+          Promise.all([
+            Promise.resolve(
+              supabase
+                .from("evolucoes_clinicas")
+                .select("id", { count: "exact", head: true })
+                .eq("paciente_id", pacienteId)
+            ).catch(() => ({ count: 0 })),
+            Promise.resolve(
+              supabase
+                .from("notas_clinicas")
+                .select("id", { count: "exact", head: true })
+                .eq("paciente_id", pacienteId)
+                .eq("status", "Ativo")
+            ).catch(() => ({ count: 0 })),
+          ])
+            .then(([evCountRes, notesCountRes]) => {
+              counts.evolucoes = (evCountRes.count ?? 0) + (notesCountRes.count ?? 0);
             })
             .catch(() => {
               counts.evolucoes = 0;
@@ -644,14 +672,25 @@ export async function getClinicalTabBundleAction(
           .select(PRESCRICOES_SUMMARY_COLUMNS)
           .eq("paciente_id", pacienteId)
           .order("data_prescricao", { ascending: false }),
-      ]).then(([evRes, rxSummaryRes]) => {
+        supabase
+          .from("notas_clinicas")
+          .select(NOTAS_CLINICAS_LIST_COLUMNS)
+          .eq("paciente_id", pacienteId)
+          .order("created_at", { ascending: false }),
+      ]).then(([evRes, rxSummaryRes, notesRes]) => {
         const summaryList = !rxSummaryRes.error && rxSummaryRes.data ? rxSummaryRes.data : [];
         const mapped = !evRes.error
           ? mapEvolutions(evRes.data, summaryList, isAdminRole)
           : [];
+        const clinicalNotes: ClinicalNote[] =
+          !notesRes.error && Array.isArray(notesRes.data)
+            ? (notesRes.data as ClinicalNote[])
+            : [];
+        const activeNotesCount = clinicalNotes.filter((n) => n.status === "Ativo").length;
         section.evolutions = mapped;
         section.vitalEvolutions = mapped.filter((e) => Boolean(e.sinaisVitais));
-        counts.evolucoes = mapped.length;
+        section.clinicalNotes = clinicalNotes;
+        counts.evolucoes = mapped.length + activeNotesCount;
         counts.prescricoesAtivas = summaryList.filter((p: any) => p.status === "Ativo").length;
       });
     } else if (activeTab === "historico") {

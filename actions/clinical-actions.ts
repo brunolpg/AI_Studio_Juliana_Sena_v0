@@ -13,6 +13,7 @@ import type {
   PatientClinicalRecord,
   MedicalHistory,
   ClinicalEvolution,
+  ClinicalNote,
   PrescriptionItem,
 } from "@/types/clinical-record";
 import type { ActionResponse } from "@/types/client";
@@ -170,8 +171,8 @@ export async function getPatientClinicalRecordAction(
         `
       : "*";
 
-    // Pacientes recebem apenas suas próprias prescrições (nunca evoluções internas nem fotos restritas)
-    const [histRes, rxRes, evRes] = await Promise.all([
+    // Pacientes recebem apenas suas próprias prescrições (nunca evoluções internas, notas clínicas nem fotos restritas)
+    const [histRes, rxRes, evRes, notesRes] = await Promise.all([
       isPatientRole
         ? Promise.resolve({ data: null, error: null })
         : supabase
@@ -211,6 +212,28 @@ export async function getPatientClinicalRecordAction(
         : supabase
             .from("evolucoes_clinicas")
             .select(evolucoesColumns)
+            .eq("paciente_id", clientId)
+            .order("created_at", { ascending: false }),
+      isPatientRole
+        ? Promise.resolve({ data: [], error: null })
+        : supabase
+            .from("notas_clinicas")
+            .select(`
+              id,
+              paciente_id,
+              profissional_id,
+              profissional,
+              conteudo,
+              status,
+              nota_origem_id,
+              motivo_arquivamento,
+              arquivado_em,
+              payload_hash,
+              algoritmo,
+              assinado_em,
+              created_at,
+              updated_at
+            `)
             .eq("paciente_id", clientId)
             .order("created_at", { ascending: false }),
     ]);
@@ -368,6 +391,11 @@ export async function getPatientClinicalRecordAction(
       });
     }
 
+    const mappedClinicalNotes: ClinicalNote[] =
+      !isPatientRole && !notesRes.error && Array.isArray(notesRes.data)
+        ? (notesRes.data as ClinicalNote[])
+        : [];
+
     return {
       success: true,
       data: {
@@ -375,6 +403,7 @@ export async function getPatientClinicalRecordAction(
         medicalHistory,
         evolutions: mappedEvolutions,
         prescriptions: mappedPrescriptions,
+        clinicalNotes: mappedClinicalNotes,
       },
     };
   } catch (error) {

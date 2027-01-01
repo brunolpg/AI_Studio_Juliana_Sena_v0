@@ -143,9 +143,28 @@ export interface PrescriptionItem {
   data_assinatura?: string | null;
 }
 
+export interface ClinicalNote {
+  id: string;
+  paciente_id: string;
+  profissional_id?: string | null;
+  profissional: string;
+  conteudo: string;
+  status: "Ativo" | "Arquivado";
+  nota_origem_id?: string | null;
+  motivo_arquivamento?: string | null;
+  arquivado_em?: string | null;
+  payload_hash: string;
+  assinatura?: string;
+  algoritmo: string;
+  assinado_em: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface PatientClinicalRecord {
   client_id: string;
   medicalHistory: MedicalHistory;
   evolutions: ClinicalEvolution[];
   prescriptions: PrescriptionItem[];
+  clinicalNotes?: ClinicalNote[];
 }

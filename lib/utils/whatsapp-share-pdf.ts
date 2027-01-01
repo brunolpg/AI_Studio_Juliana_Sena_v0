@@ -2,7 +2,7 @@ import { PDFDocument, StandardFonts, rgb, PDFFont, PDFImage, PDFPage } from "pdf
 // @ts-expect-error @pdf-lib/fontkit não possui declarações completas para ESM/CJS
 import fontkit from "@pdf-lib/fontkit";
 import { getSupabaseClient } from "@/lib/supabase/client";
-import type { ClinicalEvolution, PrescriptionItem } from "@/types/clinical-record";
+import type { ClinicalEvolution, ClinicalNote, PrescriptionItem } from "@/types/clinical-record";
 import type { HomeCareFichaCompleta } from "@/types/home-care";
 import type { Proposta } from "@/types/proposta";
 import type { PopProtocoloCompleto } from "@/types/pop";
@@ -3718,6 +3718,445 @@ export async function generateGenericClinicalPdf(
 
   doc.applyFooters(PROF.rodapeReceita);
   return doc.toFile(options.fileName);
+}
+
+// ============================================================================
+// NOTA CLÍNICA DO PACIENTE (LAYOUT 1:1 COM RECEITUÁRIO / PAGINAÇÃO INTELIGENTE)
+// ============================================================================
+
+export interface ClinicalNotePatientInfo {
+  nome: string;
+  cpf?: string | null;
+  data_nascimento?: string | null;
+  idade?: number | null;
+  telefone?: string | null;
+  email?: string | null;
+}
+
+function formatDateTimeBRSaoPaulo(isoStr?: string | null): string {
+  if (!isoStr) return "—";
+  const d = new Date(isoStr);
+  if (Number.isNaN(d.getTime())) return String(isoStr);
+  const datePart = new Intl.DateTimeFormat("pt-BR", {
+    timeZone: "America/Sao_Paulo",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).format(d);
+  const timePart = new Intl.DateTimeFormat("pt-BR", {
+    timeZone: "America/Sao_Paulo",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(d);
+  return `${datePart} às ${timePart}`;
+}
+
+export async function generateClinicalNotePdfFile(
+  note: ClinicalNote,
+  patient: ClinicalNotePatientInfo
+): Promise<File> {
+  const patientName = (patient?.nome || "Paciente").trim();
+  const fileName = sanitizePdfFileName("Nota_Clinica", patientName);
+  const isArchived = note.status === "Arquivado";
+  const profName = note.profissional?.trim() || PROF.nome;
+
+  const doc = await PdfDocBuilder.create({
+    title: `Nota Clínica - ${patientName}`,
+    subject: "Nota Clínica do Paciente",
+    author: profName,
+  });
+
+  // 1. Cabeçalho institucional (1:1 com Receituário)
+  doc.drawInstitutionalHeader("NOTA CLÍNICA");
+
+  // 2. Bloco de identificação do paciente
+  const padX = 14;
+  const padY = 12;
+  const cpfColW = 138;
+  const nameMaxW = CONTENT_W - padX * 2 - cpfColW - 14;
+  const nameLines = wrapText(patientName, nameMaxW, doc.bold, 11);
+  const cpfText = formatCpfValue(patient?.cpf);
+
+  const statusText = isArchived ? "ARQUIVADO" : "ATIVO";
+  const statusBadgeW = doc.bold.widthOfTextAtSize(statusText, 7.2) + 14;
+
+  const dobFormatted = patient?.data_nascimento
+    ? formatDateBRSaoPaulo(patient.data_nascimento)
+    : null;
+  const ageFromDob = calculateAgeText(patient?.data_nascimento, false);
+  const ageFallback =
+    !ageFromDob && typeof patient?.idade === "number" && patient.idade >= 0
+      ? `${patient.idade} anos`
+      : "";
+  const ageLabel = ageFromDob || ageFallback;
+  const nascIdadeText = dobFormatted
+    ? `${dobFormatted}${ageLabel ? ` (${ageLabel})` : ""}`
+    : ageLabel || "Não informado";
+
+  const contactParts = [patient?.telefone?.trim(), patient?.email?.trim()].filter(Boolean);
+  const contactText = contactParts.length > 0 ? contactParts.join(" • ") : "Não informado";
+  const emissionText = formatDateTimeBRSaoPaulo(note.created_at);
+
+  const colGap = 10;
+  const metaColW = (CONTENT_W - padX * 2 - colGap * 2) / 3;
+  const nascLines = wrapText(nascIdadeText, metaColW, doc.regular, 8.4);
+  const contactLines = wrapText(contactText, metaColW, doc.regular, 8.4);
+  const emissionLines = wrapText(emissionText, metaColW, doc.bold, 8.4);
+
+  const topRowH = Math.max(14 + nameLines.length * 14, 38);
+  const metaRowsH =
+    12 + Math.max(nascLines.length, contactLines.length, emissionLines.length, 1) * 11.5;
+  const patientBoxH = padY + topRowH + 10 + metaRowsH + padY;
+
+  doc.ensureGroup(patientBoxH + 14);
+  const pTop = doc.y;
+  doc.drawRect({
+    x: MARGIN,
+    y: pTop - patientBoxH,
+    w: CONTENT_W,
+    h: patientBoxH,
+    r: 10,
+    color: PALETTE.slate50,
+    borderColor: PALETTE.slate200,
+  });
+
+  // Linha superior do card do paciente: Nome + Status + CPF
+  doc.text("PACIENTE", MARGIN + padX, pTop - padY - 6, {
+    font: doc.bold,
+    size: 7.2,
+    color: PALETTE.slate500,
+  });
+  doc.lines(nameLines, MARGIN + padX, pTop - padY - 12, {
+    font: doc.bold,
+    size: 11,
+    color: PALETTE.slate900,
+    leading: 14,
+  });
+
+  // Badge de status (Ativo / Arquivado) ao lado do rótulo CPF
+  const badgeX = PAGE_W - MARGIN - padX - statusBadgeW;
+  const badgeY = pTop - padY - 13;
+  doc.drawRect({
+    x: badgeX,
+    y: badgeY,
+    w: statusBadgeW,
+    h: 13,
+    r: 6.5,
+    color: isArchived ? PALETTE.slate200 : PALETTE.emerald100,
+    borderColor: isArchived ? PALETTE.slate400 : PALETTE.emerald200,
+    borderWidth: 0.6,
+  });
+  doc.text(statusText, badgeX, badgeY + 3.8, {
+    font: doc.bold,
+    size: 7,
+    color: isArchived ? PALETTE.slate700 : PALETTE.emerald800,
+    align: "center",
+    width: statusBadgeW,
+  });
+
+  doc.text("CPF", MARGIN, pTop - padY - 22, {
+    font: doc.bold,
+    size: 7,
+    color: PALETTE.slate500,
+    align: "right",
+    width: CONTENT_W - padX,
+  });
+  doc.text(cpfText, MARGIN, pTop - padY - 33, {
+    font: doc.bold,
+    size: 9.5,
+    color: PALETTE.slate900,
+    align: "right",
+    width: CONTENT_W - padX,
+  });
+
+  // Divisor horizontal interno
+  const divY = pTop - padY - topRowH - 4;
+  doc.page.drawLine({
+    start: { x: MARGIN + padX, y: divY },
+    end: { x: PAGE_W - MARGIN - padX, y: divY },
+    thickness: 0.6,
+    color: PALETTE.slate200,
+  });
+
+  // Linha inferior (3 colunas: Nascimento/Idade | Contato | Emissão)
+  const metaTop = divY - 6;
+  const col0X = MARGIN + padX;
+  const col1X = col0X + metaColW + colGap;
+  const col2X = col1X + metaColW + colGap;
+
+  doc.text("NASCIMENTO / IDADE", col0X, metaTop - 7, {
+    font: doc.bold,
+    size: 6.8,
+    color: PALETTE.slate500,
+  });
+  doc.lines(nascLines, col0X, metaTop - 11, {
+    font: doc.regular,
+    size: 8.4,
+    color: PALETTE.slate800,
+    leading: 11.5,
+  });
+
+  doc.text("CONTATO", col1X, metaTop - 7, {
+    font: doc.bold,
+    size: 6.8,
+    color: PALETTE.slate500,
+  });
+  doc.lines(contactLines, col1X, metaTop - 11, {
+    font: doc.regular,
+    size: 8.4,
+    color: PALETTE.slate800,
+    leading: 11.5,
+  });
+
+  doc.text("DATA E HORA DE EMISSÃO", col2X, metaTop - 7, {
+    font: doc.bold,
+    size: 6.8,
+    color: PALETTE.slate500,
+    align: "right",
+    width: metaColW,
+  });
+  doc.lines(emissionLines, col2X, metaTop - 11, {
+    font: doc.bold,
+    size: 8.4,
+    color: PALETTE.teal800,
+    leading: 11.5,
+    align: "right",
+    width: metaColW,
+  });
+
+  doc.y = pTop - patientBoxH - 14;
+
+  // 3. Aviso condicional de arquivamento
+  if (isArchived) {
+    const motivo = note.motivo_arquivamento?.trim() || "nota editada";
+    const archivedDate = note.arquivado_em
+      ? ` • Arquivado em: ${formatDateTimeBRSaoPaulo(note.arquivado_em)}`
+      : "";
+    const archMessage = `Registro Arquivado • Motivo: ${motivo}${archivedDate}`;
+    const archLines = wrapText(archMessage, CONTENT_W - 28, doc.bold, 8.6);
+    const archH = 14 + archLines.length * 12.5 + 10;
+
+    doc.ensureGroup(archH + 14);
+    const aTop = doc.y;
+    doc.drawRightRect({
+      x: MARGIN,
+      y: aTop - archH,
+      w: CONTENT_W,
+      h: archH,
+      r: 8,
+      color: PALETTE.amber50,
+    });
+    doc.drawRect({
+      x: MARGIN,
+      y: aTop - archH,
+      w: CONTENT_W,
+      h: archH,
+      r: 8,
+      borderColor: PALETTE.amber200,
+      borderWidth: 0.8,
+    });
+    doc.page.drawRectangle({
+      x: MARGIN,
+      y: aTop - archH,
+      width: 3.5,
+      height: archH,
+      color: PALETTE.amber600,
+    });
+    doc.lines(archLines, MARGIN + 14, aTop - 10, {
+      font: doc.bold,
+      size: 8.6,
+      color: PALETTE.amber900,
+      leading: 12.5,
+    });
+    doc.y = aTop - archH - 14;
+  }
+
+  // 4. Corpo da Nota Clínica (preservando parágrafos e quebras de linha com paginação inteligente)
+  const bodyFontSize = 9.5;
+  const bodyLeading = 14.5;
+  const bodyPadX = 16;
+  const bodyPadY = 14;
+  const bodyInnerW = CONTENT_W - bodyPadX * 2;
+  const bodyLines = wrapText(note.conteudo || "", bodyInnerW, doc.regular, bodyFontSize);
+
+  // Cabeçalho da seção da nota
+  doc.ensureGroup(22 + bodyPadY * 2 + bodyLeading * 2);
+  doc.text("REGISTRO DA NOTA CLÍNICA", MARGIN, doc.y - 8, {
+    font: doc.bold,
+    size: 7.5,
+    color: PALETTE.slate500,
+  });
+  doc.text(`Profissional: ${profName}`, MARGIN, doc.y - 8, {
+    font: doc.regular,
+    size: 8,
+    color: PALETTE.slate500,
+    align: "right",
+    width: CONTENT_W,
+  });
+  doc.y -= 16;
+
+  const drawNoteChunk = (chunkLines: string[]) => {
+    const chunkH = bodyPadY * 2 + Math.max(chunkLines.length, 1) * bodyLeading;
+    const top = doc.y;
+    doc.drawRect({
+      x: MARGIN,
+      y: top - chunkH,
+      w: CONTENT_W,
+      h: chunkH,
+      r: 8,
+      color: isArchived ? PALETTE.slate50 : PALETTE.white,
+      borderColor: PALETTE.slate200,
+      borderWidth: 0.8,
+    });
+    doc.page.drawRectangle({
+      x: MARGIN,
+      y: top - chunkH,
+      width: 3.5,
+      height: chunkH,
+      color: isArchived ? PALETTE.slate400 : PALETTE.teal600,
+    });
+    doc.lines(chunkLines, MARGIN + bodyPadX, top - bodyPadY, {
+      font: doc.regular,
+      size: bodyFontSize,
+      color: PALETTE.slate900,
+      leading: bodyLeading,
+    });
+    doc.y = top - chunkH - 14;
+  };
+
+  const fullBodyCardH = bodyPadY * 2 + Math.max(bodyLines.length, 1) * bodyLeading;
+  if (fullBodyCardH <= MAX_USABLE_H && doc.y - fullBodyCardH >= MARGIN + FOOTER_RESERVED) {
+    drawNoteChunk(bodyLines);
+  } else {
+    let remaining = [...bodyLines];
+    while (remaining.length > 0) {
+      const availableH = doc.y - (MARGIN + FOOTER_RESERVED) - bodyPadY * 2;
+      const maxLinesHere = Math.floor(availableH / bodyLeading);
+      if (maxLinesHere < 2) {
+        doc.addPage();
+        continue;
+      }
+      const chunk = remaining.slice(0, maxLinesHere);
+      remaining = remaining.slice(maxLinesHere);
+      drawNoteChunk(chunk);
+      if (remaining.length > 0) {
+        doc.addPage();
+      }
+    }
+  }
+
+  // 5. Assinatura e integridade digital (bloco indivisível)
+  const sigW = 310;
+  const sigH = 48;
+  const signedAtFormatted = formatDateTimeBRSaoPaulo(note.assinado_em || note.created_at);
+  const sealTitle = `Documento Assinado Digitalmente • Algoritmo: ${note.algoritmo || "SHA-256"} • Assinado em: ${signedAtFormatted}`;
+  const hashLine = `Hash SHA-256: ${note.payload_hash || "—"}`;
+  const sealTitleLines = wrapText(sealTitle, CONTENT_W - 24, doc.bold, 7.6);
+  const sealHashLines = wrapText(hashLine, CONTENT_W - 24, doc.mono, 7.1);
+  const sealBoxH = 12 + sealTitleLines.length * 10.5 + 4 + sealHashLines.length * 10 + 8;
+  const totalFooterBlockH = 14 + 18 + 14 + sigH + 14 + sealBoxH + 8;
+
+  doc.ensureGroup(totalFooterBlockH);
+
+  doc.y -= 4;
+  doc.page.drawLine({
+    start: { x: MARGIN, y: doc.y },
+    end: { x: PAGE_W - MARGIN, y: doc.y },
+    thickness: 0.6,
+    color: PALETTE.slate200,
+  });
+  doc.y -= 16;
+
+  doc.text(formatDateLongSaoPaulo(note.created_at, true), MARGIN, doc.y - 9, {
+    font: doc.regular,
+    size: 9.2,
+    color: PALETTE.slate700,
+    align: "center",
+    width: CONTENT_W,
+  });
+  doc.y -= 22;
+
+  const sigX = MARGIN + (CONTENT_W - sigW) / 2;
+  doc.drawRect({
+    x: sigX,
+    y: doc.y - sigH,
+    w: sigW,
+    h: sigH,
+    r: 8,
+    color: PALETTE.white,
+    borderColor: PALETTE.teal600,
+    borderWidth: 1,
+    borderDashArray: [4, 3],
+  });
+  doc.text(PROF.nome, sigX, doc.y - 18, {
+    font: doc.bold,
+    size: 10,
+    color: PALETTE.slate900,
+    align: "center",
+    width: sigW,
+  });
+  doc.text(`${PROF.cargo} • ${PROF.registro}`, sigX, doc.y - 32, {
+    font: doc.bold,
+    size: 8.5,
+    color: PALETTE.teal800,
+    align: "center",
+    width: sigW,
+  });
+  doc.y -= sigH + 14;
+
+  // Selo de autenticidade digital (algoritmo + assinado_em + payload_hash)
+  const sealTop = doc.y;
+  doc.drawRect({
+    x: MARGIN,
+    y: sealTop - sealBoxH,
+    w: CONTENT_W,
+    h: sealBoxH,
+    r: 8,
+    color: PALETTE.emerald50,
+    borderColor: PALETTE.emerald200,
+    borderWidth: 0.8,
+  });
+  const titleDrawnH = doc.lines(sealTitleLines, MARGIN + 12, sealTop - 8, {
+    font: doc.bold,
+    size: 7.6,
+    color: PALETTE.emerald800,
+    leading: 10.5,
+  });
+  doc.lines(sealHashLines, MARGIN + 12, sealTop - 8 - titleDrawnH - 3, {
+    font: doc.mono,
+    size: 7.1,
+    color: PALETTE.emerald900,
+    leading: 10,
+  });
+  doc.y = sealTop - sealBoxH - 8;
+
+  // 6. Rodapé institucional + numeração de páginas (Página X de Y em todas as páginas)
+  const pages = doc.pdf.getPages();
+  const totalPages = pages.length;
+  pages.forEach((p, idx) => {
+    doc.page = p;
+    doc.page.drawLine({
+      start: { x: MARGIN, y: MARGIN + 26 },
+      end: { x: PAGE_W - MARGIN, y: MARGIN + 26 },
+      thickness: 0.5,
+      color: PALETTE.slate200,
+    });
+    doc.text(
+      `${PROF.rodapeClinica}  •  Página ${idx + 1} de ${totalPages}`,
+      MARGIN,
+      MARGIN + 11,
+      {
+        font: doc.regular,
+        size: 7,
+        color: PALETTE.slate400,
+        align: "center",
+        width: CONTENT_W,
+      }
+    );
+  });
+
+  return doc.toFile(fileName);
 }
 
 // ============================================================================

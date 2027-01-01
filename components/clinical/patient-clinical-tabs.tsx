@@ -65,10 +65,12 @@ import {
 import { getSupabaseClient } from "@/lib/supabase/client";
 import { validateFileSize } from "@/lib/validations/file-upload";
 import { EvolutionFormModal } from "./evolution-form-modal";
+import { ClinicalNoteModal } from "./ClinicalNoteModal";
 import { MedicalHistoryModal } from "./medical-history-modal";
 import { PrescriptionModal } from "./prescription-modal";
 import { PrintPrescriptionModal } from "./print-prescription-modal";
 import { PrintEvolutionModal } from "./print-evolution-modal";
+import { PrintClinicalNoteModal } from "./print-clinical-note-modal";
 import {
   EvolutionPhotosModal,
   hasValidClinicalPhoto,
@@ -95,6 +97,7 @@ import type { Client } from "@/types/client";
 import type {
   PatientClinicalRecord,
   ClinicalEvolution,
+  ClinicalNote,
   PrescriptionItem,
 } from "@/types/clinical-record";
 import {
@@ -140,6 +143,42 @@ export function normalizeClinicalSubTab(
     return normalized as ClinicalSubTab;
   }
   return fallback;
+}
+
+function formatDateTimeSaoPaulo(isoString: string): string {
+  const date = new Date(isoString);
+  if (Number.isNaN(date.getTime())) return isoString;
+  const datePart = new Intl.DateTimeFormat("pt-BR", {
+    timeZone: "America/Sao_Paulo",
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).format(date);
+  const timePart = new Intl.DateTimeFormat("pt-BR", {
+    timeZone: "America/Sao_Paulo",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(date);
+  return `${datePart} às ${timePart}`;
+}
+
+function getEvolutionTimestamp(evo: ClinicalEvolution): number {
+  if (evo.created_at) {
+    const parsedCreatedAt = Date.parse(evo.created_at);
+    if (!Number.isNaN(parsedCreatedAt)) return parsedCreatedAt;
+  }
+  if (evo.data) {
+    const normalizedTime = (evo.horario || "00:00").trim().slice(0, 5);
+    const parsedDate = Date.parse(`${evo.data}T${normalizedTime}:00-03:00`);
+    if (!Number.isNaN(parsedDate)) return parsedDate;
+  }
+  return 0;
+}
+
+function getClinicalNoteTimestamp(note: ClinicalNote): number {
+  const parsed = Date.parse(note.created_at);
+  return Number.isNaN(parsed) ? 0 : parsed;
 }
 
 export function PatientClinicalTabs({
@@ -213,6 +252,8 @@ export function PatientClinicalTabs({
   // Modais e Lightbox
   const [isEvolutionModalOpen, setIsEvolutionModalOpen] = useState(false);
   const [selectedEvolutionForEdit, setSelectedEvolutionForEdit] = useState<ClinicalEvolution | null>(null);
+  const [isClinicalNoteModalOpen, setIsClinicalNoteModalOpen] = useState(false);
+  const [selectedClinicalNoteForEdit, setSelectedClinicalNoteForEdit] = useState<ClinicalNote | null>(null);
   const [deletingEvolutionId, setDeletingEvolutionId] = useState<string | null>(null);
   const [isHistoryModalOpen, setIsHistoryModalOpen] = useState(false);
   const [isPrescriptionModalOpen, setIsPrescriptionModalOpen] = useState(false);
@@ -278,6 +319,7 @@ export function PatientClinicalTabs({
   const [lightboxUrl, setLightboxUrl] = useState<string | null>(null);
   const [selectedRxForPrint, setSelectedRxForPrint] = useState<PrescriptionItem | null>(null);
   const [selectedEvolutionForPrint, setSelectedEvolutionForPrint] = useState<ClinicalEvolution | null>(null);
+  const [selectedClinicalNoteForPrint, setSelectedClinicalNoteForPrint] = useState<ClinicalNote | null>(null);
   const [selectedEvolutionForPhotos, setSelectedEvolutionForPhotos] = useState<ClinicalEvolution | null>(null);
   const [signingRx, setSigningRx] = useState<PrescriptionItem | null>(null);
   const [isUploadingSignedPdf, setIsUploadingSignedPdf] = useState(false);
@@ -585,6 +627,7 @@ export function PatientClinicalTabs({
       medicalHistory: (entry.medicalHistory ?? undefined) as any,
       evolutions: entry.evolutions,
       prescriptions: entry.prescriptions,
+      clinicalNotes: entry.clinicalNotes,
     });
     setVitalEvolutionsState(entry.vitalEvolutions);
     setAestheticData(entry.aestheticData);
@@ -632,6 +675,7 @@ export function PatientClinicalTabs({
         counts,
         evolutions: section.evolutions,
         vitalEvolutions: section.vitalEvolutions,
+        clinicalNotes: section.clinicalNotes,
         medicalHistory: section.medicalHistory,
         aestheticData: section.aestheticData,
         prescriptions: section.prescriptions,
@@ -979,6 +1023,29 @@ export function PatientClinicalTabs({
 
   const history = clinicalRecord?.medicalHistory;
   const evolutions = clinicalRecord?.evolutions || [];
+  const clinicalNotes = clinicalRecord?.clinicalNotes || [];
+  const activeClinicalNotesCount = useMemo(
+    () => clinicalNotes.filter((note) => note.status === "Ativo").length,
+    [clinicalNotes]
+  );
+  const timelineItems = useMemo(() => {
+    const items: Array<
+      | { kind: "evolution"; timestamp: number; evolution: ClinicalEvolution }
+      | { kind: "note"; timestamp: number; note: ClinicalNote }
+    > = [
+      ...evolutions.map((evolution) => ({
+        kind: "evolution" as const,
+        timestamp: getEvolutionTimestamp(evolution),
+        evolution,
+      })),
+      ...clinicalNotes.map((note) => ({
+        kind: "note" as const,
+        timestamp: getClinicalNoteTimestamp(note),
+        note,
+      })),
+    ];
+    return items.sort((a, b) => b.timestamp - a.timestamp);
+  }, [evolutions, clinicalNotes]);
   const vitalEvolutions = useMemo(() => {
     if (loadedTabsState.has("evolucoes")) {
       return (clinicalRecord?.evolutions || []).filter((e) => Boolean(e.sinaisVitais));
@@ -1019,7 +1086,7 @@ export function PatientClinicalTabs({
 
   // Contadores das abas: usa lista carregada quando disponível, senão o contador leve retornado no bundle
   const evolucoesBadgeCount = loadedTabsState.has("evolucoes")
-    ? evolutions.length
+    ? evolutions.length + activeClinicalNotesCount
     : tabCounts.evolucoes;
   const hasAlergiasBadge = loadedTabsState.has("historico")
     ? Boolean(history?.alergias && history.alergias.length > 0)
@@ -1141,17 +1208,30 @@ export function PatientClinicalTabs({
           {/* Botão de Ação Primária Contextual MD4 */}
           <div className="flex items-center gap-2 shrink-0">
             {activeSubTab === "evolucoes" && (
-              <button
-                type="button"
-                onClick={() => {
-                  setSelectedEvolutionForEdit(null);
-                  setIsEvolutionModalOpen(true);
-                }}
-                className="flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0d6e64] hover:bg-[#0b5c54] dark:bg-teal-600 dark:hover:bg-teal-500 rounded-full shadow-xs transition-all cursor-pointer md-state-layer active:scale-[0.98]"
-              >
-                <Plus className="w-3.5 h-3.5 shrink-0" />
-                <span>Nova Evolução Clínica</span>
-              </button>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedClinicalNoteForEdit(null);
+                    setIsClinicalNoteModalOpen(true);
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 text-xs font-semibold bg-primary text-on-primary hover:brightness-105 rounded-full shadow-xs transition-all cursor-pointer md-state-layer active:scale-[0.98] whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                  <span>Nova Nota Clínica</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSelectedEvolutionForEdit(null);
+                    setIsEvolutionModalOpen(true);
+                  }}
+                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 text-xs font-semibold bg-primary text-on-primary hover:brightness-105 rounded-full shadow-xs transition-all cursor-pointer md-state-layer active:scale-[0.98] whitespace-nowrap"
+                >
+                  <Plus className="w-3.5 h-3.5 shrink-0" />
+                  <span>Nova Evolução Clínica</span>
+                </button>
+              </div>
             )}
 
             {activeSubTab === "historico" && (
@@ -1261,38 +1341,169 @@ export function PatientClinicalTabs({
             {/* ======================================================== */}
             {activeSubTab === "evolucoes" && (
               <div className="space-y-5">
-                {evolutions.length === 0 ? (
+                {timelineItems.length === 0 ? (
                   <div className="py-12 text-center max-w-md mx-auto">
-                    <div className="w-12 h-12 rounded-2xl bg-teal-50 dark:bg-teal-950/60 text-teal-600 dark:text-teal-400 flex items-center justify-center mx-auto mb-3">
+                    <div className="w-12 h-12 rounded-md-lg bg-primary-container text-on-primary-container flex items-center justify-center mx-auto mb-3">
                       <Stethoscope className="w-6 h-6" />
                     </div>
-                    <h4 className="font-bold text-slate-800 dark:text-slate-100 text-sm">
-                      Nenhuma evolução registrada
+                    <h4 className="font-bold text-on-surface text-sm">
+                      Nenhuma evolução ou nota clínica registrada
                     </h4>
-                    <p className="text-xs text-slate-500 mt-1">
-                      Inicie o prontuário deste paciente adicionando a primeira consulta ou evolução no padrão SOAP.
+                    <p className="text-xs text-on-surface-variant mt-1">
+                      Inicie o prontuário deste paciente adicionando uma nota clínica ou a primeira consulta no padrão SOAP.
                     </p>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setSelectedEvolutionForEdit(null);
-                        setIsEvolutionModalOpen(true);
-                      }}
-                      className="mt-4 inline-flex items-center gap-1.5 px-4 py-2 text-xs font-semibold text-white bg-[#0d6e64] hover:bg-[#0b5c54] dark:bg-teal-600 dark:hover:bg-teal-500 rounded-full transition-all cursor-pointer shadow-xs md-state-layer active:scale-[0.98]"
-                    >
-                      <Plus className="w-3.5 h-3.5 shrink-0" />
-                      <span>Adicionar Primeira Evolução</span>
-                    </button>
+                    <div className="mt-4 flex flex-wrap items-center justify-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedClinicalNoteForEdit(null);
+                          setIsClinicalNoteModalOpen(true);
+                        }}
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 text-xs font-semibold bg-primary text-on-primary hover:brightness-105 rounded-full transition-all cursor-pointer shadow-xs md-state-layer active:scale-[0.98] whitespace-nowrap"
+                      >
+                        <Plus className="w-3.5 h-3.5 shrink-0" />
+                        <span>Nova Nota Clínica</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedEvolutionForEdit(null);
+                          setIsEvolutionModalOpen(true);
+                        }}
+                        className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-4 py-2 text-xs font-semibold bg-primary text-on-primary hover:brightness-105 rounded-full transition-all cursor-pointer shadow-xs md-state-layer active:scale-[0.98] whitespace-nowrap"
+                      >
+                        <Plus className="w-3.5 h-3.5 shrink-0" />
+                        <span>Nova Evolução Clínica</span>
+                      </button>
+                    </div>
                   </div>
                 ) : (
-                  <div className="relative border-l-2 border-slate-200 dark:border-slate-800 ml-3 sm:ml-4 pl-4 sm:pl-6 space-y-6">
-                    {evolutions.map((evo) => {
+                  <div className="relative border-l-2 border-outline-variant ml-3 sm:ml-4 pl-4 sm:pl-6 space-y-6">
+                    {timelineItems.map((item) => {
+                      if (item.kind === "note") {
+                        const note = item.note;
+                        const isArchived = note.status === "Arquivado";
+
+                        return (
+                          <div
+                            key={`note-${note.id}`}
+                            className={`relative group rounded-md-2xl p-4 sm:p-5 transition-all ${
+                              isArchived
+                                ? "bg-surface-container border border-outline-variant opacity-75"
+                                : "bg-surface-container-lowest border border-outline shadow-2xs hover:shadow-xs"
+                            }`}
+                          >
+                            {/* Marcador na Timeline */}
+                            <div
+                              className={`absolute -left-[27px] sm:-left-[35px] top-6 w-5 h-5 rounded-full border-4 border-surface flex items-center justify-center shadow-xs ${
+                                isArchived
+                                  ? "bg-outline text-surface"
+                                  : "bg-primary text-on-primary"
+                              }`}
+                            />
+
+                            {/* Cabeçalho da Nota Clínica */}
+                            <div className="flex flex-col sm:flex-row sm:items-start justify-between pb-3 border-b border-outline-variant gap-3">
+                              <div className="flex flex-col gap-1 min-w-0">
+                                <div className="flex items-center gap-2 flex-wrap">
+                                  <span className="font-bold text-sm text-on-surface">
+                                    {formatDateTimeSaoPaulo(note.created_at)}
+                                  </span>
+
+                                  <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-primary-container text-on-primary-container border border-outline-variant">
+                                    Nota Clínica
+                                  </span>
+
+                                  <span
+                                    className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold select-none ${
+                                      isArchived
+                                        ? "bg-surface-container-high text-on-surface-variant border border-outline-variant"
+                                        : "bg-success-container text-on-success-container border border-success/30"
+                                    }`}
+                                  >
+                                    {note.status}
+                                  </span>
+                                </div>
+
+                                <div className="flex items-center gap-2 text-xs text-on-surface-variant mt-0.5 flex-wrap">
+                                  <User className="w-3.5 h-3.5 text-primary shrink-0" />
+                                  <span className="font-medium text-on-surface">
+                                    {note.profissional}
+                                  </span>
+                                </div>
+
+                                {isArchived && (
+                                  <div className="inline-flex items-center gap-1.5 mt-1 text-[11px] font-medium text-on-surface-variant">
+                                    <Archive className="w-3.5 h-3.5 shrink-0" />
+                                    <span>
+                                      Arquivada • Motivo:{" "}
+                                      {note.motivo_arquivamento || "nota editada"}
+                                    </span>
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="flex items-center flex-wrap gap-2 shrink-0 self-start sm:self-center">
+                                <button
+                                  type="button"
+                                  onClick={() => setSelectedClinicalNoteForPrint(note)}
+                                  className="inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3.5 py-1.5 text-xs font-semibold text-primary bg-primary-container/50 border border-primary/40 hover:bg-primary-container/80 rounded-full cursor-pointer transition-colors md-state-layer whitespace-nowrap"
+                                  title="Visualizar e imprimir relatório da nota clínica"
+                                >
+                                  <Printer className="w-3.5 h-3.5 text-primary shrink-0" />
+                                  <span>Gerar Relatório</span>
+                                </button>
+
+                                {!isPatientView && !isPatient && !isArchived && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      setSelectedClinicalNoteForEdit(note);
+                                      setIsClinicalNoteModalOpen(true);
+                                    }}
+                                    className="min-h-[44px] min-w-[44px] inline-flex items-center justify-center rounded-full text-on-surface-variant hover:text-primary hover:bg-surface-container-high transition-colors cursor-pointer md-state-layer shrink-0"
+                                    title="Editar nota clínica"
+                                    aria-label="Editar nota clínica"
+                                  >
+                                    <Pencil className="w-4 h-4" />
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+
+                            {/* Corpo da Nota Clínica */}
+                            <div className="py-3">
+                              <p className="text-xs sm:text-sm text-on-surface leading-relaxed whitespace-pre-wrap break-words">
+                                {note.conteudo}
+                              </p>
+                            </div>
+
+                            {/* Rodapé de Integridade / Assinatura Digital */}
+                            {Boolean(note.payload_hash) && (
+                              <div className="pt-2.5 border-t border-outline-variant flex items-center justify-between gap-2 flex-wrap">
+                                <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-success-container text-on-success-container border border-success/30 text-[10px] sm:text-[11px] font-medium">
+                                  <ShieldCheck className="w-3.5 h-3.5 text-success shrink-0" />
+                                  <span>
+                                    Assinado ({note.algoritmo || "SHA-256"})
+                                  </span>
+                                  <span aria-hidden="true">•</span>
+                                  <span className="font-mono text-[9px] sm:text-[10px]">
+                                    Hash: {note.payload_hash.slice(0, 12)}…
+                                  </span>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        );
+                      }
+
+                      const evo = item.evolution;
                       const [year, month, day] = evo.data.split("-");
                       const dateFormatted = `${day}/${month}/${year}`;
 
                       return (
                         <div
-                          key={evo.id}
+                          key={`evo-${evo.id}`}
                           className="relative group bg-white dark:bg-slate-800/60 rounded-2xl border border-outline p-5 shadow-2xs hover:shadow-xs transition-all"
                         >
                           {/* Marcador na Timeline */}
@@ -3122,6 +3333,23 @@ export function PatientClinicalTabs({
         initialData={selectedEvolutionForEdit}
       />
 
+      {!isPatient && (
+        <ClinicalNoteModal
+          isOpen={isClinicalNoteModalOpen}
+          onClose={() => {
+            setIsClinicalNoteModalOpen(false);
+            setSelectedClinicalNoteForEdit(null);
+          }}
+          onSuccess={() => {
+            loadClinicalData();
+            if (onRefreshClient) onRefreshClient();
+          }}
+          pacienteId={client.id}
+          pacienteNome={client.nome}
+          initialNote={selectedClinicalNoteForEdit}
+        />
+      )}
+
       {history && (
         <MedicalHistoryModal
           isOpen={isHistoryModalOpen}
@@ -3197,6 +3425,15 @@ export function PatientClinicalTabs({
           linkedHomeCareFicha={
             homeCareFichas.find((f) => f.id === selectedEvolutionForPrint.home_care_ficha_id) || null
           }
+        />
+      )}
+
+      {selectedClinicalNoteForPrint && (
+        <PrintClinicalNoteModal
+          isOpen={true}
+          onClose={() => setSelectedClinicalNoteForPrint(null)}
+          note={selectedClinicalNoteForPrint}
+          client={client}
         />
       )}
 

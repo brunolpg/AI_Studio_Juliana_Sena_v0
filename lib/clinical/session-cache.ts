@@ -1,5 +1,6 @@
 import type {
   ClinicalEvolution,
+  ClinicalNote,
   MedicalHistory,
   PrescriptionItem,
 } from "@/types/clinical-record";
@@ -22,6 +23,7 @@ export interface PatientClinicalCacheEntry {
   loadedTabs: Set<ClinicalTabSection>;
   evolutions: ClinicalEvolution[];
   vitalEvolutions: ClinicalEvolution[];
+  clinicalNotes: ClinicalNote[];
   medicalHistory: MedicalHistory | null;
   aestheticData: { facial: any; corporal: any } | null;
   prescriptions: PrescriptionItem[];
@@ -58,6 +60,7 @@ function createEmptyEntry(
     loadedTabs: new Set<ClinicalTabSection>(),
     evolutions: [],
     vitalEvolutions: [],
+    clinicalNotes: [],
     medicalHistory: null,
     aestheticData: null,
     prescriptions: [],
@@ -91,6 +94,7 @@ export function updatePatientClinicalCache(
     counts?: Partial<ClinicalTabCounts>;
     evolutions?: ClinicalEvolution[];
     vitalEvolutions?: ClinicalEvolution[];
+    clinicalNotes?: ClinicalNote[];
     medicalHistory?: MedicalHistory | null;
     aestheticData?: { facial: any; corporal: any } | null;
     prescriptions?: PrescriptionItem[];
@@ -115,6 +119,8 @@ export function updatePatientClinicalCache(
     evolutions: patch.evolutions !== undefined ? patch.evolutions : base.evolutions,
     vitalEvolutions:
       patch.vitalEvolutions !== undefined ? patch.vitalEvolutions : base.vitalEvolutions,
+    clinicalNotes:
+      patch.clinicalNotes !== undefined ? patch.clinicalNotes : base.clinicalNotes,
     medicalHistory:
       patch.medicalHistory !== undefined ? patch.medicalHistory : base.medicalHistory,
     aestheticData:
